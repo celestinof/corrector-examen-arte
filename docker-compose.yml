@@ -1,0 +1,25 @@
+services:
+  corrector-pau:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: corrector-pau-historia-arte:latest
+    container_name: corrector-pau
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-10008}:8000"
+    environment:
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash}"
+      GEMINI_FALLBACK_MODEL: "${GEMINI_FALLBACK_MODEL:-gemini-3.5-flash-lite}"
+      GEMINI_RPM_LIMIT: "${GEMINI_RPM_LIMIT:-15}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      GROQ_VISION_MODEL: "${GROQ_VISION_MODEL:-meta-llama/llama-4-maverick-17b-128e-instruct}"
+      GROQ_MODEL: "${GROQ_MODEL:-openai/gpt-oss-120b}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      OPENROUTER_MODEL: "${OPENROUTER_MODEL:-nvidia/nemotron-3-ultra-550b-a55b:free}"
+    volumes:
+      - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/rubricas:/app/rubricas
+      - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/materia:/app/materia
+      - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/plantilla_correccion:/app/plantilla_correccion
+      - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/soluciones:/app/soluciones

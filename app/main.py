@@ -1,0 +1,190 @@
+import json
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.batch_queue import BatchQueueManager
+from app.gemini_pipeline import CorrectionOptions, ProviderConfig
+from app.knowledge_loader import (
+    list_material_docs,
+    list_rubric_docs,
+    load_rubric_templates,
+    load_solution_guides,
+)
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+
+DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+RPM_LIMIT = int(os.getenv("GEMINI_RPM_LIMIT", "15"))
+
+batch_manager = BatchQueueManager(rpm_limit=RPM_LIMIT)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    batch_manager.start()
+    yield
+    await batch_manager.stop()
+
+
+app = FastAPI(
+    title="Corrector PAU Historia da Arte (CIUG - Galicia)",
+    description="Corrección automática de exámenes manuscritos en PDF con arquitectura multi-agente y Gemini API.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+async def health() -> dict[str, object]:
+    guides = load_solution_guides()
+    rubrics = load_rubric_templates()
+    return {
+        "status": "ok",
+        "default_model": DEFAULT_MODEL,
+        "rpm_limit": RPM_LIMIT,
+        "has_env_api_key": bool(os.getenv("GEMINI_API_KEY")),
+        "providers_configured": {
+            "gemini": bool(os.getenv("GEMINI_API_KEY")),
+            "groq": bool(os.getenv("GROQ_API_KEY")),
+            "openrouter": bool(os.getenv("OPENROUTER_API_KEY")),
+        },
+        "solutions_loaded": [name for name, _ in guides],
+        "rubrics_loaded": [name for name, _ in rubrics],
+    }
+
+
+@app.get("/api/resources")
+async def resources() -> dict[str, object]:
+    """Lista las rúbricas y materias disponibles clasificadas por Pintura, Arquitectura, Escultura y General."""
+    return {
+        "categories": ["pintura", "arquitectura", "escultura", "general"],
+        "rubrics": [doc.to_dict() for doc in list_rubric_docs()],
+        "materials": [doc.to_dict() for doc in list_material_docs()],
+    }
+
+
+def _parse_id_list(raw: str) -> list[str] | None:
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("["):
+        parsed = json.loads(cleaned)
+        return [str(x) for x in parsed if str(x).strip()] or None
+    return [part.strip() for part in cleaned.split(",") if part.strip()] or None
+
+
+def _validate_pdf_upload(upload: UploadFile, content: bytes) -> None:
+    filename = (upload.filename or "").lower()
+    if not filename.endswith(".pdf") and upload.content_type != "application/pdf":
+        raise HTTPException(
+            status_code=400,
+            detail=f"El archivo '{upload.filename}' no parece ser un PDF válido.",
+        )
+    if not content:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El archivo '{upload.filename}' está vacío.",
+        )
+
+
+@app.post("/api/batches", status_code=202)
+async def create_batch(
+    examenes_pdf: list[UploadFile] = File(..., description="Uno o más PDFs de exámenes manuscritos"),
+    model: str = Form(DEFAULT_MODEL),
+    api_key: str = Form(""),
+    disciplina: str = Form("todas"),
+    rubric_ids: str = Form(""),
+    material_ids: str = Form(""),
+    penalizar_ortografia: bool = Form(True),
+    prohibir_mezcla_idiomas: bool = Form(True),
+) -> dict[str, object]:
+    resolved_gemini_key = api_key.strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+
+    if not (resolved_gemini_key or groq_key):
+        raise HTTPException(
+            status_code=400,
+            detail="Falta clave de visión (GEMINI_API_KEY o GROQ_API_KEY en .env, o clave Gemini en la interfaz).",
+        )
+
+    if not examenes_pdf:
+        raise HTTPException(status_code=400, detail="Debes subir al menos un examen en PDF.")
+
+    selected_rubric_ids = _parse_id_list(rubric_ids)
+    selected_material_ids = _parse_id_list(material_ids)
+
+    all_rubrics = list_rubric_docs()
+    if not all_rubrics:
+        raise HTTPException(
+            status_code=400,
+            detail="No hay ninguna rúbrica (.md, .txt, .pdf) en rubricas/ ni en plantilla_correccion/.",
+        )
+
+    if selected_rubric_ids:
+        id_set = set(selected_rubric_ids)
+        active_rubrics = [r for r in all_rubrics if r.id in id_set]
+    elif disciplina.lower() in {"pintura", "arquitectura", "escultura"}:
+        active_rubrics = [r for r in all_rubrics if r.category in (disciplina.lower(), "general")] or all_rubrics
+    else:
+        active_rubrics = all_rubrics
+
+    criterios_filename = ", ".join(r.name for r in active_rubrics)
+
+    examenes_data: list[tuple[str, bytes]] = []
+    for exam_file in examenes_pdf:
+        exam_bytes = await exam_file.read()
+        _validate_pdf_upload(exam_file, exam_bytes)
+        examenes_data.append((exam_file.filename or "examen.pdf", exam_bytes))
+
+    selected_model = model.strip() or DEFAULT_MODEL
+    provider_config = ProviderConfig(
+        gemini_api_key=resolved_gemini_key,
+        gemini_model=selected_model,
+        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip(),
+        groq_api_key=groq_key,
+        groq_vision_model=os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-maverick-17b-128e-instruct").strip(),
+        groq_text_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
+        openrouter_api_key=openrouter_key,
+        openrouter_model=os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free").strip(),
+    )
+    correction_options = CorrectionOptions(
+        disciplina=disciplina.strip().lower() or "todas",
+        rubric_ids=selected_rubric_ids,
+        material_ids=selected_material_ids,
+        penalizar_ortografia=penalizar_ortografia,
+        prohibir_mezcla_idiomas=prohibir_mezcla_idiomas,
+    )
+
+    batch = batch_manager.create_batch(
+        criterios_filename=criterios_filename,
+        examenes=examenes_data,
+        model=selected_model,
+        provider_config=provider_config,
+        correction_options=correction_options,
+    )
+    return batch.to_dict()
+
+
+@app.get("/api/batches/{batch_id}")
+async def get_batch(batch_id: str) -> dict[str, object]:
+    batch = batch_manager.get_batch(batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Lote no encontrado.")
+    return batch.to_dict()

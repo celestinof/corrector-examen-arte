@@ -1,0 +1,20 @@
+# Entorno virtual y Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+
+# Exámenes reales de alumnos y logs
+Examen/
+*.log
+
+# Sistema / IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
