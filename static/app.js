@@ -79,7 +79,7 @@ async function checkHealth() {
     const solutions = Array.isArray(data.solutions_loaded) ? data.solutions_loaded : [];
     if (rubrics.length > 0) {
       rubricInfo.className = "alert alert-info";
-      rubricInfo.textContent = `Rúbrica activa (plantilla_correccion/): ${rubrics.join(", ")} · Soluciones cargadas: ${solutions.length}`;
+      rubricInfo.textContent = `Recursos cargados: ${rubrics.length} rúbricas · ${solutions.length} documentos de materia/soluciones disponibles.`;
     } else {
       rubricInfo.className = "alert alert-error";
       rubricInfo.textContent = "No se encontró ninguna rúbrica .md en plantilla_correccion/.";
