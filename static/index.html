@@ -18,6 +18,54 @@
   </header>
 
   <main class="container layout">
+    <details class="card">
+      <summary style="cursor:pointer;font-weight:700;font-size:1.05rem;">
+        + Subir modelos de exámenes, rúbricas o materia con IA
+      </summary>
+      <p class="subtitle" style="margin-top:0.4rem;">
+        Sube archivos <code>.pdf</code>, <code>.docx</code>, <code>.md</code> o <code>.txt</code>. La IA puede clasificarlos automáticamente por tipo y disciplina (Pintura / Arquitectura / Escultura) y generar una guía/rúbrica estructurada en <code>.md</code>.
+      </p>
+      <form id="resourceUploadForm" class="form-grid" style="margin-top:1rem;">
+        <div class="field-group">
+          <label for="resourceFilesInput">Archivos a subir</label>
+          <input type="file" id="resourceFilesInput" accept=".pdf,.docx,.md,.txt" multiple required />
+        </div>
+
+        <div class="two-cols">
+          <div class="field-group">
+            <label for="resourceTypeSelect">Tipo de documento</label>
+            <select id="resourceTypeSelect">
+              <option value="auto" selected>Automático (detectar con IA)</option>
+              <option value="rubrica">Rúbrica / Criterios (rubricas/)</option>
+              <option value="modelo_examen">Modelo de examen (modelos_examen/)</option>
+              <option value="materia">Materia / Solución (materia/)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="resourceDisciplinaSelect">Disciplina</label>
+            <select id="resourceDisciplinaSelect">
+              <option value="auto" selected>Automático (detectar con IA)</option>
+              <option value="pintura">Pintura</option>
+              <option value="arquitectura">Arquitectura</option>
+              <option value="escultura">Escultura</option>
+              <option value="general">General / Mixto</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-label">
+          <input type="checkbox" id="generarMarkdownChk" checked />
+          Analizar con IA y generar versión estructurada <code>_ia.md</code> lista para corregir
+        </label>
+
+        <div class="actions">
+          <button type="submit" id="uploadResourceBtn" class="btn btn-secondary">Subir y procesar con IA</button>
+        </div>
+        <div id="resourceUploadMsg" class="alert hidden"></div>
+      </form>
+    </details>
+
     <section class="card">
       <h2>1. Subida de documentos</h2>
       <form id="batchForm" class="form-grid">

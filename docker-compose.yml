@@ -21,5 +21,6 @@ services:
     volumes:
       - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/rubricas:/app/rubricas
       - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/materia:/app/materia
+      - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/modelos_examen:/app/modelos_examen
       - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/plantilla_correccion:/app/plantilla_correccion
       - ${DATA_DIR:-/mnt/datos/apps/corrector-uxia}/soluciones:/app/soluciones

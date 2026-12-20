@@ -9,12 +9,19 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.batch_queue import BatchQueueManager
-from app.gemini_pipeline import CorrectionOptions, ProviderConfig
+from app.gemini_pipeline import (
+    CorrectionOptions,
+    ProviderConfig,
+    analyze_uploaded_resource_with_ai,
+)
 from app.knowledge_loader import (
+    VALID_EXTENSIONS,
+    list_exam_model_docs,
     list_material_docs,
     list_rubric_docs,
     load_rubric_templates,
     load_solution_guides,
+    save_uploaded_resource,
 )
 
 load_dotenv()
@@ -71,12 +78,101 @@ async def health() -> dict[str, object]:
 
 @app.get("/api/resources")
 async def resources() -> dict[str, object]:
-    """Lista las rúbricas y materias disponibles clasificadas por Pintura, Arquitectura, Escultura y General."""
+    """Lista las rúbricas, materias y modelos de examen disponibles por categoría."""
     return {
         "categories": ["pintura", "arquitectura", "escultura", "general"],
         "rubrics": [doc.to_dict() for doc in list_rubric_docs()],
         "materials": [doc.to_dict() for doc in list_material_docs()],
+        "exam_models": [doc.to_dict() for doc in list_exam_model_docs()],
     }
+
+
+def _build_provider_config(selected_model: str = "", api_key_override: str = "") -> ProviderConfig:
+    return ProviderConfig(
+        gemini_api_key=api_key_override.strip() or os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_model=selected_model.strip() or DEFAULT_MODEL,
+        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip(),
+        groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
+        groq_vision_model=os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-maverick-17b-128e-instruct").strip(),
+        groq_text_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
+        openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
+        openrouter_model=os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free").strip(),
+    )
+
+
+@app.post("/api/resources/upload")
+async def upload_resources(
+    files: list[UploadFile] = File(..., description="Archivos de modelos de examen, rúbricas o materia (.pdf, .docx, .md, .txt)"),
+    target_type: str = Form("auto"),
+    disciplina: str = Form("auto"),
+    generar_markdown: bool = Form(True),
+    model: str = Form(DEFAULT_MODEL),
+    api_key: str = Form(""),
+) -> dict[str, object]:
+    if not files:
+        raise HTTPException(status_code=400, detail="Debes seleccionar al menos un archivo.")
+
+    provider_config = _build_provider_config(model, api_key)
+    needs_ai = generar_markdown or target_type == "auto" or disciplina == "auto"
+    if needs_ai and not (
+        provider_config.gemini_api_key or provider_config.groq_api_key or provider_config.openrouter_api_key
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Falta al menos una clave de IA (GEMINI_API_KEY, GROQ_API_KEY u OPENROUTER_API_KEY) para clasificar o generar guías.",
+        )
+
+    saved_items: list[dict[str, object]] = []
+    for upload in files:
+        raw_name = upload.filename or "documento.txt"
+        ext = Path(raw_name).suffix.lower()
+        if ext not in VALID_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Extensión no soportada en '{raw_name}'. Usa .pdf, .docx, .md o .txt.",
+            )
+        content = await upload.read()
+        if not content:
+            raise HTTPException(status_code=400, detail=f"El archivo '{raw_name}' está vacío.")
+
+        resolved_type = target_type
+        resolved_cat = disciplina
+        generated_doc = None
+
+        if needs_ai:
+            ai_res = await analyze_uploaded_resource_with_ai(
+                provider_config=provider_config,
+                rate_limiter=batch_manager.rate_limiter,
+                filename=raw_name,
+                file_bytes=content,
+                requested_type=target_type,
+                requested_disciplina=disciplina,
+                generar_markdown=generar_markdown,
+            )
+            if target_type == "auto":
+                resolved_type = ai_res.tipo_detectado
+            if disciplina == "auto":
+                resolved_cat = ai_res.disciplina_detectada
+
+            stored = save_uploaded_resource(raw_name, content, resolved_type, resolved_cat)
+            if generar_markdown and ext != ".md" and ai_res.resumen_markdown.strip():
+                md_name = f"{Path(raw_name).stem}_ia.md"
+                md_target = "rubrica" if resolved_type == "rubrica" else "materia"
+                generated_doc = save_uploaded_resource(
+                    md_name,
+                    ai_res.resumen_markdown.encode("utf-8"),
+                    md_target,
+                    resolved_cat,
+                )
+        else:
+            stored = save_uploaded_resource(raw_name, content, resolved_type, resolved_cat)
+
+        saved_items.append({
+            "saved": stored.to_dict(),
+            "generated_markdown": generated_doc.to_dict() if generated_doc else None,
+        })
+
+    return {"uploaded": saved_items}
 
 
 def _parse_id_list(raw: str) -> list[str] | None:

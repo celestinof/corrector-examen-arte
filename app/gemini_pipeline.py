@@ -7,14 +7,16 @@ import re
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import pymupdf
 from google import genai
 from google.genai import types
 from openai import AsyncOpenAI
+from pydantic import BaseModel, Field
 
 from app.knowledge_loader import (
+    extract_text_from_bytes,
     format_materials_context,
     format_rubrics_context,
 )
@@ -419,6 +421,137 @@ async def _run_json_with_fallback(
     raise RuntimeError(
         "Todos los proveedores fallaron en evaluación JSON: " + " | ".join(errors or ["sin claves configuradas"])
     )
+
+
+class ResourceAnalysisResult(BaseModel):
+    tipo_detectado: Literal["rubrica", "materia", "modelo_examen"] = Field(
+        ..., description="Tipo de documento: rubrica, materia o modelo_examen"
+    )
+    disciplina_detectada: Literal["pintura", "arquitectura", "escultura", "general"] = Field(
+        ..., description="Disciplina artística principal: pintura, arquitectura, escultura o general"
+    )
+    resumen_markdown: str = Field(
+        ...,
+        description="Versión estructurada en Markdown: si es rúbrica, tabla con apartados y pesos; si es modelo de examen, guía de resolución/criterios; si es materia, esquema claro de corrección.",
+    )
+
+
+async def analyze_uploaded_resource_with_ai(
+    *,
+    provider_config: ProviderConfig,
+    rate_limiter: SlidingWindowRateLimiter,
+    filename: str,
+    file_bytes: bytes,
+    requested_type: str,
+    requested_disciplina: str,
+    generar_markdown: bool,
+) -> ResourceAnalysisResult:
+    """Clasifica y opcionalmente estructura en Markdown un modelo de examen, rúbrica o materia."""
+    extracted_text = extract_text_from_bytes(filename, file_bytes)
+
+    if len(extracted_text) < 80 and Path_is_pdf(filename):
+        gemini_client = genai.Client(api_key=provider_config.gemini_api_key) if provider_config.gemini_api_key else None
+        uploaded_refs: list[Any] = []
+        try:
+            pdf_part = (
+                await asyncio.to_thread(_build_pdf_part, gemini_client, file_bytes, filename, uploaded_refs)
+                if gemini_client is not None
+                else None
+            )
+            extracted_text, _ = await _run_ocr_with_fallback(
+                config=provider_config,
+                rate_limiter=rate_limiter,
+                gemini_client=gemini_client,
+                examen_part=pdf_part,
+                examen_bytes=file_bytes,
+            )
+        finally:
+            if gemini_client is not None:
+                for ref in uploaded_refs:
+                    try:
+                        await asyncio.to_thread(gemini_client.files.delete, name=ref.name)
+                    except Exception:
+                        pass
+
+    prompt = f"""Analiza este documento docente subido (`{filename}`) y devuelve un JSON válido.
+Reglas:
+1. `tipo_detectado`:
+   - Usa "{requested_type}" si ya viene fijado (distinto de "auto").
+   - Si es "auto", clasifícalo en:
+     - `rubrica`: si es una tabla/baremo de puntuación o criterios de evaluación.
+     - `modelo_examen`: si es un enunciado de examen para alumnos (preguntas, láminas/obras a comentar).
+     - `materia`: si son apuntes, guión de corrección o solución modelo.
+2. `disciplina_detectada`:
+   - Usa "{requested_disciplina}" si ya viene fijada (distinto de "auto").
+   - Si es "auto", clasifícalo en `pintura`, `arquitectura`, `escultura` o `general` (si mezcla varias).
+3. `resumen_markdown`:
+   - {"Genera un documento Markdown limpio y bien estructurado listo para usar por el corrector automático: si es rúbrica, tabla Markdown con apartados y puntuaciones; si es modelo_examen, guía de corrección/criterios esperados por cada pregunta; si es materia, resumen estructurado." if generar_markdown else "Devuelve una breve descripción de 1 línea."}
+
+=== CONTENIDO DEL DOCUMENTO ===
+{extracted_text[:45000]}"""
+
+    schema_json = json.dumps(ResourceAnalysisResult.model_json_schema(), ensure_ascii=False)
+    prompt_with_schema = (
+        prompt
+        + f"\n\n=== ESQUEMA JSON OBLIGATORIO ===\nResponde ÚNICAMENTE con JSON válido:\n{schema_json}"
+    )
+
+    gemini_client = genai.Client(api_key=provider_config.gemini_api_key) if provider_config.gemini_api_key else None
+    errors: list[str] = []
+
+    if gemini_client is not None:
+        for g_model in [provider_config.gemini_model, provider_config.gemini_fallback_model]:
+            if not g_model:
+                continue
+            try:
+                raw = await _call_gemini(
+                    client=gemini_client,
+                    rate_limiter=rate_limiter,
+                    model=g_model,
+                    contents=[prompt],
+                    config=types.GenerateContentConfig(
+                        temperature=0.1,
+                        response_mime_type="application/json",
+                        response_schema=ResourceAnalysisResult,
+                    ),
+                )
+                return ResourceAnalysisResult.model_validate(_extract_json_object(raw))
+            except Exception as exc:
+                errors.append(f"gemini:{g_model} ({exc})")
+
+    if provider_config.groq_api_key and provider_config.groq_text_model:
+        try:
+            raw = await _call_openai_compat(
+                api_key=provider_config.groq_api_key,
+                base_url=GROQ_BASE_URL,
+                model=provider_config.groq_text_model,
+                messages=[{"role": "user", "content": prompt_with_schema}],
+                temperature=0.1,
+                json_mode=True,
+            )
+            return ResourceAnalysisResult.model_validate(_extract_json_object(raw))
+        except Exception as exc:
+            errors.append(f"groq:{provider_config.groq_text_model} ({exc})")
+
+    if provider_config.openrouter_api_key and provider_config.openrouter_model:
+        try:
+            raw = await _call_openai_compat(
+                api_key=provider_config.openrouter_api_key,
+                base_url=OPENROUTER_BASE_URL,
+                model=provider_config.openrouter_model,
+                messages=[{"role": "user", "content": prompt_with_schema}],
+                temperature=0.1,
+                extra_headers={"X-Title": "Corrector PAU Historia da Arte"},
+            )
+            return ResourceAnalysisResult.model_validate(_extract_json_object(raw))
+        except Exception as exc:
+            errors.append(f"openrouter:{provider_config.openrouter_model} ({exc})")
+
+    raise RuntimeError("No se pudo analizar el recurso con IA: " + " | ".join(errors))
+
+
+def Path_is_pdf(filename: str) -> bool:
+    return filename.lower().endswith(".pdf")
 
 
 async def run_correction_pipeline(

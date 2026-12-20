@@ -2,6 +2,14 @@ const healthBadge = document.getElementById("healthBadge");
 const apiKeyHint = document.getElementById("apiKeyHint");
 const apiKeyInput = document.getElementById("apiKeyInput");
 const modelSelect = document.getElementById("modelSelect");
+const resourceUploadForm = document.getElementById("resourceUploadForm");
+const resourceFilesInput = document.getElementById("resourceFilesInput");
+const resourceTypeSelect = document.getElementById("resourceTypeSelect");
+const resourceDisciplinaSelect = document.getElementById("resourceDisciplinaSelect");
+const generarMarkdownChk = document.getElementById("generarMarkdownChk");
+const uploadResourceBtn = document.getElementById("uploadResourceBtn");
+const resourceUploadMsg = document.getElementById("resourceUploadMsg");
+
 const rubricInfo = document.getElementById("rubricInfo");
 const disciplinaSelect = document.getElementById("disciplinaSelect");
 const rubricSelect = document.getElementById("rubricSelect");
@@ -145,6 +153,56 @@ clearMatBtn.addEventListener("click", () => {
     .forEach((chk) => {
       chk.checked = false;
     });
+});
+
+resourceUploadForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  resourceUploadMsg.classList.add("hidden");
+
+  const files = Array.from(resourceFilesInput.files || []);
+  if (files.length === 0) return;
+
+  const formData = new FormData();
+  for (const f of files) {
+    formData.append("files", f);
+  }
+  formData.append("target_type", resourceTypeSelect.value);
+  formData.append("disciplina", resourceDisciplinaSelect.value);
+  formData.append("generar_markdown", generarMarkdownChk.checked ? "true" : "false");
+  formData.append("model", modelSelect.value);
+  formData.append("api_key", apiKeyInput.value.trim());
+
+  uploadResourceBtn.disabled = true;
+  uploadResourceBtn.textContent = "Procesando con IA...";
+
+  try {
+    const res = await fetch("/api/resources/upload", {
+      method: "POST",
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "No se pudo subir el archivo.");
+    }
+    const summaryLines = (data.uploaded || []).map((u) => {
+      const base = `${u.saved.source_dir}/${u.saved.name} [${u.saved.category}]`;
+      return u.generated_markdown
+        ? `${base} + ${u.generated_markdown.source_dir}/${u.generated_markdown.name}`
+        : base;
+    });
+    resourceUploadMsg.className = "alert alert-info";
+    resourceUploadMsg.textContent = `Guardado correctamente: ${summaryLines.join(" | ")}`;
+    resourceUploadMsg.classList.remove("hidden");
+    resourceFilesInput.value = "";
+    await checkHealth();
+  } catch (err) {
+    resourceUploadMsg.className = "alert alert-error";
+    resourceUploadMsg.textContent = err.message;
+    resourceUploadMsg.classList.remove("hidden");
+  } finally {
+    uploadResourceBtn.disabled = false;
+    uploadResourceBtn.textContent = "Subir y procesar con IA";
+  }
 });
 
 examenesInput.addEventListener("change", () => {

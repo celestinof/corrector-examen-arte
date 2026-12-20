@@ -64,8 +64,9 @@ Aplicación web (FastAPI + HTML/JS) para corregir exámenes manuscritos en PDF m
 
 1. **Preparar carpetas de datos en el servidor Linux:**
    ```bash
-   mkdir -p /mnt/datos/apps/corrector-uxia/{rubricas/{pintura,arquitectura,escultura},materia/{pintura,arquitectura,escultura},plantilla_correccion,soluciones}
+   mkdir -p /mnt/datos/apps/corrector-uxia/{rubricas/{pintura,arquitectura,escultura},materia/{pintura,arquitectura,escultura},modelos_examen/{pintura,arquitectura,escultura},plantilla_correccion,soluciones}
    ```
+   *(Si vas a usar la herramienta web de subida de modelos/criterios con IA, asegúrate de que la carpeta `/mnt/datos/apps/corrector-uxia/` tenga permisos de escritura para el contenedor).*
 
 2. **En Portainer (`Stacks -> Add stack`):**
    - Selecciona **Repository** (`https://github.com/celestinof/corrector-examen-arte`) o pega el contenido de `docker-compose.yml`.
