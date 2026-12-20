@@ -3,7 +3,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: corrector-pau-historia-arte:latest
     container_name: corrector-pau
     restart: unless-stopped
     ports:
