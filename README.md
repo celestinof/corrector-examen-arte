@@ -70,7 +70,9 @@ Aplicación web (FastAPI + HTML/JS) para corregir exámenes manuscritos en PDF m
 
 2. **En Portainer (`Stacks -> Add stack`):**
    - Selecciona **Repository** (`https://github.com/celestinof/corrector-examen-arte`) o pega el contenido de `docker-compose.yml`.
-   - En **Environment variables** de Portainer (o cargando tu `.env`), añade tus claves:
+   - En **Environment variables** de Portainer (o cargando tu `.env`), añade tus claves y el acceso web:
+     - `APP_USER` (usuario de acceso a la web)
+     - `APP_PASSWORD` (contraseña de acceso a la web)
      - `GEMINI_API_KEY`
      - `GROQ_API_KEY`
      - `OPENROUTER_API_KEY`

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acceso · Corrector PAU Historia da Arte</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="container" style="max-width:440px;margin-top:6rem;">
+    <section class="card">
+      <h1 style="font-size:1.25rem;margin-bottom:0.25rem;">Corrector PAU · Historia da Arte</h1>
+      <p class="subtitle" style="margin-bottom:1.25rem;">Introduce tu usuario y contraseña para acceder.</p>
+
+      <form id="loginForm" class="form-grid">
+        <div class="field-group">
+          <label for="usernameInput">Usuario</label>
+          <input type="text" id="usernameInput" autocomplete="username" required
+                 style="padding:0.55rem 0.7rem;border:1px solid var(--border);border-radius:8px;font-size:0.95rem;" />
+        </div>
+
+        <div class="field-group">
+          <label for="passwordInput">Contraseña</label>
+          <input type="password" id="passwordInput" autocomplete="current-password" required />
+        </div>
+
+        <div class="actions">
+          <button type="submit" id="loginBtn" class="btn btn-primary" style="width:100%;">Entrar</button>
+        </div>
+
+        <div id="loginError" class="alert alert-error hidden"></div>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    const loginForm = document.getElementById("loginForm");
+    const loginBtn = document.getElementById("loginBtn");
+    const loginError = document.getElementById("loginError");
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      loginError.classList.add("hidden");
+      loginBtn.disabled = true;
+      loginBtn.textContent = "Verificando...";
+
+      try {
+        const formData = new FormData();
+        formData.append("username", document.getElementById("usernameInput").value.trim());
+        formData.append("password", document.getElementById("passwordInput").value);
+
+        const res = await fetch("/api/auth/login", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "Credenciales incorrectas.");
+        }
+        window.location.href = "/";
+      } catch (err) {
+        loginError.textContent = err.message;
+        loginError.classList.remove("hidden");
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.textContent = "Entrar";
+      }
+    });
+  </script>
+</body>
+</html>

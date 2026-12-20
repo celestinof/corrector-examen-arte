@@ -4,10 +4,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    create_session_token,
+    get_current_user,
+    is_auth_enabled,
+    require_auth,
+    verify_credentials,
+)
 from app.batch_queue import BatchQueueManager
 from app.gemini_pipeline import (
     CorrectionOptions,
@@ -53,16 +62,63 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.get("/")
-async def index() -> FileResponse:
+async def index(request: Request):
+    if is_auth_enabled() and not get_current_user(request):
+        return RedirectResponse(url="/login", status_code=302)
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/login")
+async def login_page(request: Request):
+    if not is_auth_enabled() or get_current_user(request):
+        return RedirectResponse(url="/", status_code=302)
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+@app.post("/api/auth/login")
+async def login_api(
+    username: str = Form(...),
+    password: str = Form(...),
+) -> JSONResponse:
+    if not is_auth_enabled():
+        return JSONResponse({"status": "ok", "auth_required": False})
+    if not verify_credentials(username, password):
+        raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos.")
+
+    token = create_session_token(username.strip())
+    resp = JSONResponse({"status": "ok", "user": username.strip()})
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_SECONDS,
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def logout_api() -> JSONResponse:
+    resp = JSONResponse({"status": "ok"})
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
 @app.get("/api/health")
-async def health() -> dict[str, object]:
+async def health(request: Request) -> dict[str, object]:
+    auth_req = is_auth_enabled()
+    user = get_current_user(request)
+    if auth_req and not user:
+        return {"status": "ok", "auth_required": True, "authenticated": False}
+
     guides = load_solution_guides()
     rubrics = load_rubric_templates()
     return {
         "status": "ok",
+        "auth_required": auth_req,
+        "authenticated": True,
+        "user": user,
         "default_model": DEFAULT_MODEL,
         "rpm_limit": RPM_LIMIT,
         "has_env_api_key": bool(os.getenv("GEMINI_API_KEY")),
@@ -77,7 +133,7 @@ async def health() -> dict[str, object]:
 
 
 @app.get("/api/resources")
-async def resources() -> dict[str, object]:
+async def resources(_user: str = Depends(require_auth)) -> dict[str, object]:
     """Lista las rúbricas, materias y modelos de examen disponibles por categoría."""
     return {
         "categories": ["pintura", "arquitectura", "escultura", "general"],
@@ -108,6 +164,7 @@ async def upload_resources(
     generar_markdown: bool = Form(True),
     model: str = Form(DEFAULT_MODEL),
     api_key: str = Form(""),
+    _user: str = Depends(require_auth),
 ) -> dict[str, object]:
     if not files:
         raise HTTPException(status_code=400, detail="Debes seleccionar al menos un archivo.")
@@ -209,6 +266,7 @@ async def create_batch(
     material_ids: str = Form(""),
     penalizar_ortografia: bool = Form(True),
     prohibir_mezcla_idiomas: bool = Form(True),
+    _user: str = Depends(require_auth),
 ) -> dict[str, object]:
     resolved_gemini_key = api_key.strip() or os.getenv("GEMINI_API_KEY", "").strip()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -279,7 +337,7 @@ async def create_batch(
 
 
 @app.get("/api/batches/{batch_id}")
-async def get_batch(batch_id: str) -> dict[str, object]:
+async def get_batch(batch_id: str, _user: str = Depends(require_auth)) -> dict[str, object]:
     batch = batch_manager.get_batch(batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Lote no encontrado.")

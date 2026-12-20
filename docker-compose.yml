@@ -9,6 +9,9 @@ services:
     ports:
       - "${APP_PORT:-10008}:8000"
     environment:
+      APP_USER: "${APP_USER:-}"
+      APP_PASSWORD: "${APP_PASSWORD:-}"
+      APP_SESSION_SECRET: "${APP_SESSION_SECRET:-}"
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash}"
       GEMINI_FALLBACK_MODEL: "${GEMINI_FALLBACK_MODEL:-gemini-3.5-flash-lite}"

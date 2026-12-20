@@ -1,4 +1,5 @@
 const healthBadge = document.getElementById("healthBadge");
+const logoutBtn = document.getElementById("logoutBtn");
 const apiKeyHint = document.getElementById("apiKeyHint");
 const apiKeyInput = document.getElementById("apiKeyInput");
 const modelSelect = document.getElementById("modelSelect");
@@ -56,6 +57,13 @@ async function checkHealth() {
   try {
     const res = await fetch("/api/health");
     const data = await res.json();
+    if (data.auth_required && !data.authenticated) {
+      window.location.href = "/login";
+      return;
+    }
+    if (data.auth_required) {
+      logoutBtn.classList.remove("hidden");
+    }
     const providers = data.providers_configured || {};
     const activeProviders = Object.entries(providers)
       .filter(([, enabled]) => enabled)
@@ -194,7 +202,12 @@ resourceUploadForm.addEventListener("submit", async (e) => {
     resourceUploadMsg.textContent = `Guardado correctamente: ${summaryLines.join(" | ")}`;
     resourceUploadMsg.classList.remove("hidden");
     resourceFilesInput.value = "";
-    await checkHealth();
+    await logoutBtn.addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  window.location.href = "/login";
+});
+
+checkHealth();
   } catch (err) {
     resourceUploadMsg.className = "alert alert-error";
     resourceUploadMsg.textContent = err.message;
@@ -583,5 +596,10 @@ window.printRubric = function printRubric(itemId) {
   <script>window.onload = () => window.print();</script></body></html>`);
   win.document.close();
 };
+
+logoutBtn.addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  window.location.href = "/login";
+});
 
 checkHealth();
