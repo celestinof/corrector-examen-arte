@@ -108,7 +108,8 @@ class ProviderConfig:
     groq_vision_model: str = "meta-llama/llama-4-maverick-17b-128e-instruct"
     groq_text_model: str = "openai/gpt-oss-120b"
     openrouter_api_key: str = ""
-    openrouter_model: str = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    openrouter_model: str = "google/gemini-3.5-flash"
+    preferred_provider: str = "auto"  # auto | gemini | groq | openrouter
 
 
 StageCallback = Callable[[str], Awaitable[None]]
@@ -214,6 +215,46 @@ async def _call_openai_compat(
     return response.choices[0].message.content or ""
 
 
+def _ordered_providers(preferred: str) -> list[str]:
+    base = ["gemini", "groq", "openrouter"]
+    p = (preferred or "auto").lower()
+    if p in base:
+        return [p] + [x for x in base if x != p]
+    return base
+
+
+async def _run_vision_openai_compat(
+    *,
+    api_key: str,
+    base_url: str,
+    model: str,
+    examen_bytes: bytes,
+    extra_headers: dict[str, str] | None = None,
+) -> str:
+    page_urls = await asyncio.to_thread(_render_pdf_to_jpeg_data_urls, examen_bytes)
+    chunks_text: list[str] = []
+    for idx in range(0, len(page_urls), MAX_IMAGES_PER_VISION_CALL):
+        batch_urls = page_urls[idx : idx + MAX_IMAGES_PER_VISION_CALL]
+        content_parts: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": f"{PROMPT_OCR_VISION}\n\n(Páginas {idx + 1} a {idx + len(batch_urls)} de {len(page_urls)})",
+            }
+        ]
+        for url in batch_urls:
+            content_parts.append({"type": "image_url", "image_url": {"url": url}})
+        chunk_out = await _call_openai_compat(
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            messages=[{"role": "user", "content": content_parts}],
+            temperature=0.1,
+            extra_headers=extra_headers,
+        )
+        chunks_text.append(chunk_out)
+    return "\n\n".join(chunks_text).strip()
+
+
 async def _run_ocr_with_fallback(
     *,
     config: ProviderConfig,
@@ -224,55 +265,54 @@ async def _run_ocr_with_fallback(
 ) -> tuple[str, str]:
     errors: list[str] = []
 
-    gemini_models: list[str] = []
-    if config.gemini_api_key and gemini_client is not None:
-        gemini_models.append(config.gemini_model)
-        if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
-            gemini_models.append(config.gemini_fallback_model)
+    for provider in _ordered_providers(config.preferred_provider):
+        if provider == "gemini" and config.gemini_api_key and gemini_client is not None:
+            gemini_models = [config.gemini_model]
+            if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
+                gemini_models.append(config.gemini_fallback_model)
+            for g_model in gemini_models:
+                try:
+                    text = await _call_gemini(
+                        client=gemini_client,
+                        rate_limiter=rate_limiter,
+                        model=g_model,
+                        contents=[PROMPT_OCR_VISION, examen_part],
+                        config=types.GenerateContentConfig(temperature=0.1),
+                    )
+                    if text.strip():
+                        return text, f"gemini:{g_model}"
+                except Exception as exc:
+                    logger.warning("Fallo OCR en gemini:%s -> %s", g_model, exc)
+                    errors.append(f"gemini:{g_model} ({exc})")
 
-    for g_model in gemini_models:
-        try:
-            text = await _call_gemini(
-                client=gemini_client,  # type: ignore[arg-type]
-                rate_limiter=rate_limiter,
-                model=g_model,
-                contents=[PROMPT_OCR_VISION, examen_part],
-                config=types.GenerateContentConfig(temperature=0.1),
-            )
-            if text.strip():
-                return text, f"gemini:{g_model}"
-        except Exception as exc:
-            logger.warning("Fallo OCR en gemini:%s -> %s", g_model, exc)
-            errors.append(f"gemini:{g_model} ({exc})")
-
-    if config.groq_api_key and config.groq_vision_model:
-        try:
-            page_urls = await asyncio.to_thread(_render_pdf_to_jpeg_data_urls, examen_bytes)
-            chunks_text: list[str] = []
-            for idx in range(0, len(page_urls), MAX_IMAGES_PER_VISION_CALL):
-                batch_urls = page_urls[idx : idx + MAX_IMAGES_PER_VISION_CALL]
-                content_parts: list[dict[str, Any]] = [
-                    {
-                        "type": "text",
-                        "text": f"{PROMPT_OCR_VISION}\n\n(Páginas {idx + 1} a {idx + len(batch_urls)} de {len(page_urls)})",
-                    }
-                ]
-                for url in batch_urls:
-                    content_parts.append({"type": "image_url", "image_url": {"url": url}})
-                chunk_out = await _call_openai_compat(
+        elif provider == "groq" and config.groq_api_key and config.groq_vision_model:
+            try:
+                combined = await _run_vision_openai_compat(
                     api_key=config.groq_api_key,
                     base_url=GROQ_BASE_URL,
                     model=config.groq_vision_model,
-                    messages=[{"role": "user", "content": content_parts}],
-                    temperature=0.1,
+                    examen_bytes=examen_bytes,
                 )
-                chunks_text.append(chunk_out)
-            combined = "\n\n".join(chunks_text).strip()
-            if combined:
-                return combined, f"groq:{config.groq_vision_model}"
-        except Exception as exc:
-            logger.warning("Fallo OCR en groq:%s -> %s", config.groq_vision_model, exc)
-            errors.append(f"groq:{config.groq_vision_model} ({exc})")
+                if combined:
+                    return combined, f"groq:{config.groq_vision_model}"
+            except Exception as exc:
+                logger.warning("Fallo OCR en groq:%s -> %s", config.groq_vision_model, exc)
+                errors.append(f"groq:{config.groq_vision_model} ({exc})")
+
+        elif provider == "openrouter" and config.openrouter_api_key and config.openrouter_model:
+            try:
+                combined = await _run_vision_openai_compat(
+                    api_key=config.openrouter_api_key,
+                    base_url=OPENROUTER_BASE_URL,
+                    model=config.openrouter_model,
+                    examen_bytes=examen_bytes,
+                    extra_headers={"X-Title": "Corrector PAU Historia da Arte"},
+                )
+                if combined:
+                    return combined, f"openrouter:{config.openrouter_model}"
+            except Exception as exc:
+                logger.warning("Fallo OCR en openrouter:%s -> %s", config.openrouter_model, exc)
+                errors.append(f"openrouter:{config.openrouter_model} ({exc})")
 
     raise RuntimeError(
         "Todos los proveedores de visión fallaron en OCR: " + " | ".join(errors or ["sin claves configuradas"])
@@ -290,57 +330,56 @@ async def _run_text_with_fallback(
     errors: list[str] = []
     joined_prompt = "\n\n".join(prompt_parts)
 
-    gemini_models: list[str] = []
-    if config.gemini_api_key and gemini_client is not None:
-        gemini_models.append(config.gemini_model)
-        if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
-            gemini_models.append(config.gemini_fallback_model)
+    for provider in _ordered_providers(config.preferred_provider):
+        if provider == "gemini" and config.gemini_api_key and gemini_client is not None:
+            gemini_models = [config.gemini_model]
+            if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
+                gemini_models.append(config.gemini_fallback_model)
+            for g_model in gemini_models:
+                try:
+                    text = await _call_gemini(
+                        client=gemini_client,
+                        rate_limiter=rate_limiter,
+                        model=g_model,
+                        contents=prompt_parts,
+                        config=types.GenerateContentConfig(temperature=temperature),
+                    )
+                    if text.strip():
+                        return text, f"gemini:{g_model}"
+                except Exception as exc:
+                    logger.warning("Fallo análisis en gemini:%s -> %s", g_model, exc)
+                    errors.append(f"gemini:{g_model} ({exc})")
 
-    for g_model in gemini_models:
-        try:
-            text = await _call_gemini(
-                client=gemini_client,  # type: ignore[arg-type]
-                rate_limiter=rate_limiter,
-                model=g_model,
-                contents=prompt_parts,
-                config=types.GenerateContentConfig(temperature=temperature),
-            )
-            if text.strip():
-                return text, f"gemini:{g_model}"
-        except Exception as exc:
-            logger.warning("Fallo análisis en gemini:%s -> %s", g_model, exc)
-            errors.append(f"gemini:{g_model} ({exc})")
+        elif provider == "groq" and config.groq_api_key and config.groq_text_model:
+            try:
+                text = await _call_openai_compat(
+                    api_key=config.groq_api_key,
+                    base_url=GROQ_BASE_URL,
+                    model=config.groq_text_model,
+                    messages=[{"role": "user", "content": joined_prompt}],
+                    temperature=temperature,
+                )
+                if text.strip():
+                    return text, f"groq:{config.groq_text_model}"
+            except Exception as exc:
+                logger.warning("Fallo análisis en groq:%s -> %s", config.groq_text_model, exc)
+                errors.append(f"groq:{config.groq_text_model} ({exc})")
 
-    if config.groq_api_key and config.groq_text_model:
-        try:
-            text = await _call_openai_compat(
-                api_key=config.groq_api_key,
-                base_url=GROQ_BASE_URL,
-                model=config.groq_text_model,
-                messages=[{"role": "user", "content": joined_prompt}],
-                temperature=temperature,
-            )
-            if text.strip():
-                return text, f"groq:{config.groq_text_model}"
-        except Exception as exc:
-            logger.warning("Fallo análisis en groq:%s -> %s", config.groq_text_model, exc)
-            errors.append(f"groq:{config.groq_text_model} ({exc})")
-
-    if config.openrouter_api_key and config.openrouter_model:
-        try:
-            text = await _call_openai_compat(
-                api_key=config.openrouter_api_key,
-                base_url=OPENROUTER_BASE_URL,
-                model=config.openrouter_model,
-                messages=[{"role": "user", "content": joined_prompt}],
-                temperature=temperature,
-                extra_headers={"X-Title": "Corrector PAU Historia da Arte"},
-            )
-            if text.strip():
-                return text, f"openrouter:{config.openrouter_model}"
-        except Exception as exc:
-            logger.warning("Fallo análisis en openrouter:%s -> %s", config.openrouter_model, exc)
-            errors.append(f"openrouter:{config.openrouter_model} ({exc})")
+        elif provider == "openrouter" and config.openrouter_api_key and config.openrouter_model:
+            try:
+                text = await _call_openai_compat(
+                    api_key=config.openrouter_api_key,
+                    base_url=OPENROUTER_BASE_URL,
+                    model=config.openrouter_model,
+                    messages=[{"role": "user", "content": joined_prompt}],
+                    temperature=temperature,
+                    extra_headers={"X-Title": "Corrector PAU Historia da Arte"},
+                )
+                if text.strip():
+                    return text, f"openrouter:{config.openrouter_model}"
+            except Exception as exc:
+                logger.warning("Fallo análisis en openrouter:%s -> %s", config.openrouter_model, exc)
+                errors.append(f"openrouter:{config.openrouter_model} ({exc})")
 
     raise RuntimeError(
         "Todos los proveedores fallaron en análisis curricular: " + " | ".join(errors or ["sin claves configuradas"])
@@ -361,62 +400,61 @@ async def _run_json_with_fallback(
         + f"\n\n=== ESQUEMA JSON OBLIGATORIO ===\nResponde ÚNICAMENTE con un objeto JSON válido que cumpla este JSON Schema:\n{schema_json}"
     )
 
-    gemini_models: list[str] = []
-    if config.gemini_api_key and gemini_client is not None:
-        gemini_models.append(config.gemini_model)
-        if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
-            gemini_models.append(config.gemini_fallback_model)
+    for provider in _ordered_providers(config.preferred_provider):
+        if provider == "gemini" and config.gemini_api_key and gemini_client is not None:
+            gemini_models = [config.gemini_model]
+            if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
+                gemini_models.append(config.gemini_fallback_model)
+            for g_model in gemini_models:
+                try:
+                    raw = await _call_gemini(
+                        client=gemini_client,
+                        rate_limiter=rate_limiter,
+                        model=g_model,
+                        contents=prompt_parts,
+                        config=types.GenerateContentConfig(
+                            temperature=0.1,
+                            response_mime_type="application/json",
+                            response_schema=CorreccionExamen,
+                        ),
+                    )
+                    parsed = CorreccionExamen.model_validate(_extract_json_object(raw))
+                    return parsed, f"gemini:{g_model}"
+                except Exception as exc:
+                    logger.warning("Fallo evaluación en gemini:%s -> %s", g_model, exc)
+                    errors.append(f"gemini:{g_model} ({exc})")
 
-    for g_model in gemini_models:
-        try:
-            raw = await _call_gemini(
-                client=gemini_client,  # type: ignore[arg-type]
-                rate_limiter=rate_limiter,
-                model=g_model,
-                contents=prompt_parts,
-                config=types.GenerateContentConfig(
+        elif provider == "groq" and config.groq_api_key and config.groq_text_model:
+            try:
+                raw = await _call_openai_compat(
+                    api_key=config.groq_api_key,
+                    base_url=GROQ_BASE_URL,
+                    model=config.groq_text_model,
+                    messages=[{"role": "user", "content": joined_prompt_with_schema}],
                     temperature=0.1,
-                    response_mime_type="application/json",
-                    response_schema=CorreccionExamen,
-                ),
-            )
-            parsed = CorreccionExamen.model_validate(_extract_json_object(raw))
-            return parsed, f"gemini:{g_model}"
-        except Exception as exc:
-            logger.warning("Fallo evaluación en gemini:%s -> %s", g_model, exc)
-            errors.append(f"gemini:{g_model} ({exc})")
+                    json_mode=True,
+                )
+                parsed = CorreccionExamen.model_validate(_extract_json_object(raw))
+                return parsed, f"groq:{config.groq_text_model}"
+            except Exception as exc:
+                logger.warning("Fallo evaluación en groq:%s -> %s", config.groq_text_model, exc)
+                errors.append(f"groq:{config.groq_text_model} ({exc})")
 
-    if config.groq_api_key and config.groq_text_model:
-        try:
-            raw = await _call_openai_compat(
-                api_key=config.groq_api_key,
-                base_url=GROQ_BASE_URL,
-                model=config.groq_text_model,
-                messages=[{"role": "user", "content": joined_prompt_with_schema}],
-                temperature=0.1,
-                json_mode=True,
-            )
-            parsed = CorreccionExamen.model_validate(_extract_json_object(raw))
-            return parsed, f"groq:{config.groq_text_model}"
-        except Exception as exc:
-            logger.warning("Fallo evaluación en groq:%s -> %s", config.groq_text_model, exc)
-            errors.append(f"groq:{config.groq_text_model} ({exc})")
-
-    if config.openrouter_api_key and config.openrouter_model:
-        try:
-            raw = await _call_openai_compat(
-                api_key=config.openrouter_api_key,
-                base_url=OPENROUTER_BASE_URL,
-                model=config.openrouter_model,
-                messages=[{"role": "user", "content": joined_prompt_with_schema}],
-                temperature=0.1,
-                extra_headers={"X-Title": "Corrector PAU Historia da Arte"},
-            )
-            parsed = CorreccionExamen.model_validate(_extract_json_object(raw))
-            return parsed, f"openrouter:{config.openrouter_model}"
-        except Exception as exc:
-            logger.warning("Fallo evaluación en openrouter:%s -> %s", config.openrouter_model, exc)
-            errors.append(f"openrouter:{config.openrouter_model} ({exc})")
+        elif provider == "openrouter" and config.openrouter_api_key and config.openrouter_model:
+            try:
+                raw = await _call_openai_compat(
+                    api_key=config.openrouter_api_key,
+                    base_url=OPENROUTER_BASE_URL,
+                    model=config.openrouter_model,
+                    messages=[{"role": "user", "content": joined_prompt_with_schema}],
+                    temperature=0.1,
+                    extra_headers={"X-Title": "Corrector PAU Historia da Arte"},
+                )
+                parsed = CorreccionExamen.model_validate(_extract_json_object(raw))
+                return parsed, f"openrouter:{config.openrouter_model}"
+            except Exception as exc:
+                logger.warning("Fallo evaluación en openrouter:%s -> %s", config.openrouter_model, exc)
+                errors.append(f"openrouter:{config.openrouter_model} ({exc})")
 
     raise RuntimeError(
         "Todos los proveedores fallaron en evaluación JSON: " + " | ".join(errors or ["sin claves configuradas"])

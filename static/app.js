@@ -1,8 +1,25 @@
 const healthBadge = document.getElementById("healthBadge");
 const logoutBtn = document.getElementById("logoutBtn");
 const apiKeyHint = document.getElementById("apiKeyHint");
-const apiKeyInput = document.getElementById("apiKeyInput");
 const modelSelect = document.getElementById("modelSelect");
+
+const settingsForm = document.getElementById("settingsForm");
+const cfgGeminiKey = document.getElementById("cfgGeminiKey");
+const cfgGroqKey = document.getElementById("cfgGroqKey");
+const cfgOpenRouterKey = document.getElementById("cfgOpenRouterKey");
+const clearGeminiChk = document.getElementById("clearGeminiChk");
+const clearGroqChk = document.getElementById("clearGroqChk");
+const clearOpenRouterChk = document.getElementById("clearOpenRouterChk");
+const cfgGeminiStatus = document.getElementById("cfgGeminiStatus");
+const cfgGroqStatus = document.getElementById("cfgGroqStatus");
+const cfgOpenRouterStatus = document.getElementById("cfgOpenRouterStatus");
+const cfgGeminiModel = document.getElementById("cfgGeminiModel");
+const cfgGeminiFallbackModel = document.getElementById("cfgGeminiFallbackModel");
+const cfgGroqVisionModel = document.getElementById("cfgGroqVisionModel");
+const cfgGroqModel = document.getElementById("cfgGroqModel");
+const cfgOpenRouterModel = document.getElementById("cfgOpenRouterModel");
+const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+const settingsMsg = document.getElementById("settingsMsg");
 const resourceUploadForm = document.getElementById("resourceUploadForm");
 const resourceFilesInput = document.getElementById("resourceFilesInput");
 const resourceTypeSelect = document.getElementById("resourceTypeSelect");
@@ -70,10 +87,10 @@ async function checkHealth() {
       .map(([name]) => name);
     healthBadge.textContent = `Servidor activo · ${activeProviders.join(" + ") || "sin claves"}`;
     healthBadge.className = "badge badge-ok";
-    if (data.has_env_api_key) {
-      apiKeyHint.textContent = "Clave detectada en .env del servidor (puedes dejar este campo vacío).";
+    if (activeProviders.length > 0) {
+      apiKeyHint.textContent = `Proveedores listos (${activeProviders.join(", ")}). Si el modelo elegido falla, saltará automáticamente a los demás.`;
     } else {
-      apiKeyHint.textContent = "No hay clave en .env: introduce tu Gemini API Key aquí.";
+      apiKeyHint.textContent = "Configura al menos una clave en el panel superior de Claves API.";
     }
     const rubrics = Array.isArray(data.rubrics_loaded) ? data.rubrics_loaded : [];
     const solutions = Array.isArray(data.solutions_loaded) ? data.solutions_loaded : [];
@@ -82,17 +99,102 @@ async function checkHealth() {
       rubricInfo.textContent = `Recursos cargados: ${rubrics.length} rúbricas · ${solutions.length} documentos de materia/soluciones disponibles.`;
     } else {
       rubricInfo.className = "alert alert-error";
-      rubricInfo.textContent = "No se encontró ninguna rúbrica .md en plantilla_correccion/.";
+      rubricInfo.textContent = "No se encontró ninguna rúbrica disponible.";
     }
-    if (data.default_model) {
-      modelSelect.value = data.default_model;
-    }
-    await loadResources();
+    await Promise.all([loadResources(), loadSettings()]);
   } catch {
     healthBadge.textContent = "Sin conexión con el backend";
     healthBadge.className = "badge badge-err";
   }
 }
+
+function formatKeyStatus(info) {
+  if (!info || !info.configured) return "No configurada";
+  const origen = info.source === "panel" ? "cifrada en panel" : ".env / Portainer";
+  return `Activa (${origen}): ${info.masked}`;
+}
+
+function applySettingsUI(s) {
+  const keys = s.keys || {};
+  cfgGeminiStatus.textContent = formatKeyStatus(keys.gemini);
+  cfgGroqStatus.textContent = formatKeyStatus(keys.groq);
+  cfgOpenRouterStatus.textContent = formatKeyStatus(keys.openrouter);
+
+  const m = s.models || {};
+  cfgGeminiModel.value = m.gemini_model || "";
+  cfgGeminiFallbackModel.value = m.gemini_fallback_model || "";
+  cfgGroqVisionModel.value = m.groq_vision_model || "";
+  cfgGroqModel.value = m.groq_model || "";
+  cfgOpenRouterModel.value = m.openrouter_model || "";
+
+  if (m.openrouter_model) {
+    const customVal = `openrouter|${m.openrouter_model}`;
+    if (!Array.from(modelSelect.options).some((o) => o.value === customVal)) {
+      const opt = document.createElement("option");
+      opt.value = customVal;
+      opt.textContent = `OpenRouter · ${m.openrouter_model} (guardado)`;
+      modelSelect.appendChild(opt);
+    }
+  }
+}
+
+async function loadSettings() {
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const data = await res.json();
+    applySettingsUI(data);
+  } catch {
+    // Ignorar error transitorio
+  }
+}
+
+settingsForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  settingsMsg.classList.add("hidden");
+  saveSettingsBtn.disabled = true;
+  saveSettingsBtn.textContent = "Cifrando y guardando...";
+
+  try {
+    const formData = new FormData();
+    formData.append("gemini_api_key", cfgGeminiKey.value.trim());
+    formData.append("groq_api_key", cfgGroqKey.value.trim());
+    formData.append("openrouter_api_key", cfgOpenRouterKey.value.trim());
+    formData.append("clear_gemini", clearGeminiChk.checked ? "true" : "false");
+    formData.append("clear_groq", clearGroqChk.checked ? "true" : "false");
+    formData.append("clear_openrouter", clearOpenRouterChk.checked ? "true" : "false");
+    formData.append("gemini_model", cfgGeminiModel.value.trim());
+    formData.append("gemini_fallback_model", cfgGeminiFallbackModel.value.trim());
+    formData.append("groq_vision_model", cfgGroqVisionModel.value.trim());
+    formData.append("groq_model", cfgGroqModel.value.trim());
+    formData.append("openrouter_model", cfgOpenRouterModel.value.trim());
+
+    const res = await fetch("/api/settings", { method: "POST", body: formData });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "Error al guardar la configuración.");
+    }
+    cfgGeminiKey.value = "";
+    cfgGroqKey.value = "";
+    cfgOpenRouterKey.value = "";
+    clearGeminiChk.checked = false;
+    clearGroqChk.checked = false;
+    clearOpenRouterChk.checked = false;
+    applySettingsUI(data);
+
+    settingsMsg.className = "alert alert-info";
+    settingsMsg.textContent = "Claves cifradas y configuración guardada correctamente.";
+    settingsMsg.classList.remove("hidden");
+    await checkHealth();
+  } catch (err) {
+    settingsMsg.className = "alert alert-error";
+    settingsMsg.textContent = err.message;
+    settingsMsg.classList.remove("hidden");
+  } finally {
+    saveSettingsBtn.disabled = false;
+    saveSettingsBtn.textContent = "Guardar y cifrar claves";
+  }
+});
 
 async function loadResources() {
   try {
@@ -163,6 +265,12 @@ clearMatBtn.addEventListener("click", () => {
     });
 });
 
+function getSelectedProviderAndModel() {
+  const raw = modelSelect.value || "auto|";
+  const [provider, model] = raw.split("|");
+  return { provider: provider || "auto", model: model || "" };
+}
+
 resourceUploadForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   resourceUploadMsg.classList.add("hidden");
@@ -170,6 +278,7 @@ resourceUploadForm.addEventListener("submit", async (e) => {
   const files = Array.from(resourceFilesInput.files || []);
   if (files.length === 0) return;
 
+  const { provider, model } = getSelectedProviderAndModel();
   const formData = new FormData();
   for (const f of files) {
     formData.append("files", f);
@@ -177,8 +286,8 @@ resourceUploadForm.addEventListener("submit", async (e) => {
   formData.append("target_type", resourceTypeSelect.value);
   formData.append("disciplina", resourceDisciplinaSelect.value);
   formData.append("generar_markdown", generarMarkdownChk.checked ? "true" : "false");
-  formData.append("model", modelSelect.value);
-  formData.append("api_key", apiKeyInput.value.trim());
+  formData.append("preferred_provider", provider);
+  formData.append("model", model);
 
   uploadResourceBtn.disabled = true;
   uploadResourceBtn.textContent = "Procesando con IA...";
@@ -239,12 +348,13 @@ batchForm.addEventListener("submit", async (e) => {
     return;
   }
 
+  const { provider, model } = getSelectedProviderAndModel();
   const formData = new FormData();
   for (const exam of examenes) {
     formData.append("examenes_pdf", exam);
   }
-  formData.append("model", modelSelect.value);
-  formData.append("api_key", apiKeyInput.value.trim());
+  formData.append("preferred_provider", provider);
+  formData.append("model", model);
   formData.append("disciplina", disciplinaSelect.value);
   if (rubricSelect.value) {
     formData.append("rubric_ids", rubricSelect.value);

@@ -18,6 +18,11 @@ from app.auth import (
     verify_credentials,
 )
 from app.batch_queue import BatchQueueManager
+from app.config_store import (
+    get_effective_settings,
+    get_public_settings_summary,
+    save_encrypted_settings,
+)
 from app.gemini_pipeline import (
     CorrectionOptions,
     ProviderConfig,
@@ -112,6 +117,7 @@ async def health(request: Request) -> dict[str, object]:
     if auth_req and not user:
         return {"status": "ok", "auth_required": True, "authenticated": False}
 
+    eff = get_effective_settings()
     guides = load_solution_guides()
     rubrics = load_rubric_templates()
     return {
@@ -119,17 +125,56 @@ async def health(request: Request) -> dict[str, object]:
         "auth_required": auth_req,
         "authenticated": True,
         "user": user,
-        "default_model": DEFAULT_MODEL,
+        "default_model": eff["gemini_model"],
         "rpm_limit": RPM_LIMIT,
-        "has_env_api_key": bool(os.getenv("GEMINI_API_KEY")),
+        "has_env_api_key": bool(eff["gemini_api_key"]),
         "providers_configured": {
-            "gemini": bool(os.getenv("GEMINI_API_KEY")),
-            "groq": bool(os.getenv("GROQ_API_KEY")),
-            "openrouter": bool(os.getenv("OPENROUTER_API_KEY")),
+            "gemini": bool(eff["gemini_api_key"]),
+            "groq": bool(eff["groq_api_key"]),
+            "openrouter": bool(eff["openrouter_api_key"]),
         },
         "solutions_loaded": [name for name, _ in guides],
         "rubrics_loaded": [name for name, _ in rubrics],
     }
+
+
+@app.get("/api/settings")
+async def get_settings(_user: str = Depends(require_auth)) -> dict[str, object]:
+    """Devuelve las claves enmascaradas y los modelos configurados."""
+    return get_public_settings_summary()
+
+
+@app.post("/api/settings")
+async def update_settings(
+    gemini_api_key: str = Form(""),
+    groq_api_key: str = Form(""),
+    openrouter_api_key: str = Form(""),
+    clear_gemini: bool = Form(False),
+    clear_groq: bool = Form(False),
+    clear_openrouter: bool = Form(False),
+    gemini_model: str = Form(""),
+    gemini_fallback_model: str = Form(""),
+    groq_vision_model: str = Form(""),
+    groq_model: str = Form(""),
+    openrouter_model: str = Form(""),
+    _user: str = Depends(require_auth),
+) -> dict[str, object]:
+    """Cifra con Fernet las claves API recibidas y guarda los modelos por defecto."""
+    return save_encrypted_settings(
+        gemini_api_key=gemini_api_key,
+        groq_api_key=groq_api_key,
+        openrouter_api_key=openrouter_api_key,
+        clear_gemini=clear_gemini,
+        clear_groq=clear_groq,
+        clear_openrouter=clear_openrouter,
+        models={
+            "gemini_model": gemini_model,
+            "gemini_fallback_model": gemini_fallback_model,
+            "groq_vision_model": groq_vision_model,
+            "groq_model": groq_model,
+            "openrouter_model": openrouter_model,
+        },
+    )
 
 
 @app.get("/api/resources")
@@ -143,16 +188,41 @@ async def resources(_user: str = Depends(require_auth)) -> dict[str, object]:
     }
 
 
-def _build_provider_config(selected_model: str = "", api_key_override: str = "") -> ProviderConfig:
+def _build_provider_config(
+    selected_model: str = "",
+    preferred_provider: str = "auto",
+    api_key_override: str = "",
+) -> ProviderConfig:
+    eff = get_effective_settings()
+    prov = (preferred_provider or "auto").strip().lower()
+    cleaned_model = selected_model.strip()
+
+    gemini_model = eff["gemini_model"]
+    groq_text_model = eff["groq_model"]
+    groq_vision_model = eff["groq_vision_model"]
+    openrouter_model = eff["openrouter_model"]
+
+    if cleaned_model:
+        if prov == "gemini":
+            gemini_model = cleaned_model
+        elif prov == "groq":
+            if "llama-4" in cleaned_model or "vision" in cleaned_model:
+                groq_vision_model = cleaned_model
+            else:
+                groq_text_model = cleaned_model
+        elif prov == "openrouter":
+            openrouter_model = cleaned_model
+
     return ProviderConfig(
-        gemini_api_key=api_key_override.strip() or os.getenv("GEMINI_API_KEY", "").strip(),
-        gemini_model=selected_model.strip() or DEFAULT_MODEL,
-        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip(),
-        groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
-        groq_vision_model=os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-maverick-17b-128e-instruct").strip(),
-        groq_text_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
-        openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
-        openrouter_model=os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free").strip(),
+        gemini_api_key=api_key_override.strip() or eff["gemini_api_key"],
+        gemini_model=gemini_model,
+        gemini_fallback_model=eff["gemini_fallback_model"],
+        groq_api_key=eff["groq_api_key"],
+        groq_vision_model=groq_vision_model,
+        groq_text_model=groq_text_model,
+        openrouter_api_key=eff["openrouter_api_key"],
+        openrouter_model=openrouter_model,
+        preferred_provider=prov,
     )
 
 
@@ -162,14 +232,15 @@ async def upload_resources(
     target_type: str = Form("auto"),
     disciplina: str = Form("auto"),
     generar_markdown: bool = Form(True),
-    model: str = Form(DEFAULT_MODEL),
+    model: str = Form(""),
+    preferred_provider: str = Form("auto"),
     api_key: str = Form(""),
     _user: str = Depends(require_auth),
 ) -> dict[str, object]:
     if not files:
         raise HTTPException(status_code=400, detail="Debes seleccionar al menos un archivo.")
 
-    provider_config = _build_provider_config(model, api_key)
+    provider_config = _build_provider_config(model, preferred_provider, api_key)
     needs_ai = generar_markdown or target_type == "auto" or disciplina == "auto"
     if needs_ai and not (
         provider_config.gemini_api_key or provider_config.groq_api_key or provider_config.openrouter_api_key
@@ -259,7 +330,8 @@ def _validate_pdf_upload(upload: UploadFile, content: bytes) -> None:
 @app.post("/api/batches", status_code=202)
 async def create_batch(
     examenes_pdf: list[UploadFile] = File(..., description="Uno o más PDFs de exámenes manuscritos"),
-    model: str = Form(DEFAULT_MODEL),
+    model: str = Form(""),
+    preferred_provider: str = Form("auto"),
     api_key: str = Form(""),
     disciplina: str = Form("todas"),
     rubric_ids: str = Form(""),
@@ -268,14 +340,16 @@ async def create_batch(
     prohibir_mezcla_idiomas: bool = Form(True),
     _user: str = Depends(require_auth),
 ) -> dict[str, object]:
-    resolved_gemini_key = api_key.strip() or os.getenv("GEMINI_API_KEY", "").strip()
-    groq_key = os.getenv("GROQ_API_KEY", "").strip()
-    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    provider_config = _build_provider_config(model, preferred_provider, api_key)
 
-    if not (resolved_gemini_key or groq_key):
+    if not (
+        provider_config.gemini_api_key
+        or provider_config.groq_api_key
+        or provider_config.openrouter_api_key
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Falta clave de visión (GEMINI_API_KEY o GROQ_API_KEY en .env, o clave Gemini en la interfaz).",
+            detail="Falta al menos una clave de IA (configúrala en el panel de claves cifradas o en .env/Portainer).",
         )
 
     if not examenes_pdf:
@@ -307,16 +381,14 @@ async def create_batch(
         _validate_pdf_upload(exam_file, exam_bytes)
         examenes_data.append((exam_file.filename or "examen.pdf", exam_bytes))
 
-    selected_model = model.strip() or DEFAULT_MODEL
-    provider_config = ProviderConfig(
-        gemini_api_key=resolved_gemini_key,
-        gemini_model=selected_model,
-        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip(),
-        groq_api_key=groq_key,
-        groq_vision_model=os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-maverick-17b-128e-instruct").strip(),
-        groq_text_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
-        openrouter_api_key=openrouter_key,
-        openrouter_model=os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free").strip(),
+    selected_model = model.strip() or (
+        provider_config.openrouter_model
+        if provider_config.preferred_provider == "openrouter"
+        else (
+            provider_config.groq_text_model
+            if provider_config.preferred_provider == "groq"
+            else provider_config.gemini_model
+        )
     )
     correction_options = CorrectionOptions(
         disciplina=disciplina.strip().lower() or "todas",

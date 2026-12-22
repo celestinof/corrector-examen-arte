@@ -90,6 +90,20 @@ h2 {
   gap: 1rem;
 }
 
+.three-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 1rem;
+}
+
+.text-input {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.92rem;
+  background: #fff;
+}
+
 .field-group {
   display: flex;
   flex-direction: column;

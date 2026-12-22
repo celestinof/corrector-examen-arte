@@ -21,6 +21,68 @@
   </header>
 
   <main class="container layout">
+    <details class="card" id="settingsPanel">
+      <summary style="cursor:pointer;font-weight:700;font-size:1.05rem;">
+        Configuración de Claves API (Cifradas) y Modelos
+      </summary>
+      <p class="subtitle" style="margin-top:0.4rem;">
+        Las claves introducidas aquí se cifran con <strong>Fernet (AES + HMAC)</strong> en el servidor y nunca se muestran de nuevo en claro.
+      </p>
+      <form id="settingsForm" class="form-grid" style="margin-top:1rem;">
+        <div class="three-cols">
+          <div class="field-group">
+            <label for="cfgGeminiKey">Gemini API Key</label>
+            <input type="password" id="cfgGeminiKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
+            <small id="cfgGeminiStatus" class="hint">Comprobando...</small>
+            <label class="checkbox-label"><input type="checkbox" id="clearGeminiChk" /> Borrar clave guardada</label>
+          </div>
+          <div class="field-group">
+            <label for="cfgGroqKey">Groq API Key</label>
+            <input type="password" id="cfgGroqKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
+            <small id="cfgGroqStatus" class="hint">Comprobando...</small>
+            <label class="checkbox-label"><input type="checkbox" id="clearGroqChk" /> Borrar clave guardada</label>
+          </div>
+          <div class="field-group">
+            <label for="cfgOpenRouterKey">OpenRouter API Key</label>
+            <input type="password" id="cfgOpenRouterKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
+            <small id="cfgOpenRouterStatus" class="hint">Comprobando...</small>
+            <label class="checkbox-label"><input type="checkbox" id="clearOpenRouterChk" /> Borrar clave guardada</label>
+          </div>
+        </div>
+
+        <div class="three-cols">
+          <div class="field-group">
+            <label for="cfgGeminiModel">Modelo Gemini principal</label>
+            <input type="text" id="cfgGeminiModel" class="text-input" />
+          </div>
+          <div class="field-group">
+            <label for="cfgGroqModel">Modelo Groq (texto/nota)</label>
+            <input type="text" id="cfgGroqModel" class="text-input" />
+          </div>
+          <div class="field-group">
+            <label for="cfgOpenRouterModel">Modelo OpenRouter por defecto</label>
+            <input type="text" id="cfgOpenRouterModel" class="text-input" />
+          </div>
+        </div>
+
+        <div class="two-cols">
+          <div class="field-group">
+            <label for="cfgGeminiFallbackModel">Modelo Gemini respaldo</label>
+            <input type="text" id="cfgGeminiFallbackModel" class="text-input" />
+          </div>
+          <div class="field-group">
+            <label for="cfgGroqVisionModel">Modelo Groq Visión (OCR)</label>
+            <input type="text" id="cfgGroqVisionModel" class="text-input" />
+          </div>
+        </div>
+
+        <div class="actions">
+          <button type="submit" id="saveSettingsBtn" class="btn btn-primary">Guardar y cifrar claves</button>
+        </div>
+        <div id="settingsMsg" class="alert hidden"></div>
+      </form>
+    </details>
+
     <details class="card">
       <summary style="cursor:pointer;font-weight:700;font-size:1.05rem;">
         + Subir modelos de exámenes, rúbricas o materia con IA
@@ -126,20 +188,25 @@
           <ul id="selectedFilesList" class="file-list"></ul>
         </div>
 
-        <div class="two-cols">
-          <div class="field-group">
-            <label for="modelSelect">Modelo Gemini</label>
-            <select id="modelSelect">
-              <option value="gemini-3.5-flash" selected>gemini-3.5-flash (Recomendado)</option>
-              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Ligero / Rápido)</option>
-            </select>
-          </div>
-
-          <div class="field-group">
-            <label for="apiKeyInput">Gemini API Key (opcional si está en .env)</label>
-            <input type="password" id="apiKeyInput" placeholder="AIza..." autocomplete="off" />
-            <small id="apiKeyHint" class="hint">Puedes configurarla en el archivo .env del servidor.</small>
-          </div>
+        <div class="field-group">
+          <label for="modelSelect">Proveedor y Modelo para procesar este lote</label>
+          <select id="modelSelect">
+            <option value="auto|" selected>Automático (Cadena: Gemini → Groq → OpenRouter)</option>
+            <optgroup label="Gemini">
+              <option value="gemini|gemini-3.5-flash">Gemini · gemini-3.5-flash</option>
+              <option value="gemini|gemini-3.5-flash-lite">Gemini · gemini-3.5-flash-lite</option>
+            </optgroup>
+            <optgroup label="Groq">
+              <option value="groq|openai/gpt-oss-120b">Groq · openai/gpt-oss-120b (Visión: Llama 4 Maverick)</option>
+            </optgroup>
+            <optgroup label="OpenRouter">
+              <option value="openrouter|google/gemini-3.5-flash">OpenRouter · google/gemini-3.5-flash (Visión + Corrección)</option>
+              <option value="openrouter|deepseek/deepseek-chat">OpenRouter · deepseek/deepseek-chat</option>
+              <option value="openrouter|anthropic/claude-haiku-4.5">OpenRouter · anthropic/claude-haiku-4.5</option>
+              <option value="openrouter|nvidia/nemotron-3-ultra-550b-a55b:free">OpenRouter · nvidia/nemotron-3-ultra-550b-a55b:free</option>
+            </optgroup>
+          </select>
+          <small id="apiKeyHint" class="hint">Si el proveedor elegido falla, saltará automáticamente a los demás configurados.</small>
         </div>
 
         <div class="actions">

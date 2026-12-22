@@ -14,7 +14,7 @@ COPY static ./static
 RUN mkdir -p /app/rubricas/pintura /app/rubricas/arquitectura /app/rubricas/escultura \
     /app/materia/pintura /app/materia/arquitectura /app/materia/escultura \
     /app/modelos_examen/pintura /app/modelos_examen/arquitectura /app/modelos_examen/escultura \
-    /app/plantilla_correccion /app/soluciones
+    /app/plantilla_correccion /app/soluciones /app/data
 
 EXPOSE 8000
 
