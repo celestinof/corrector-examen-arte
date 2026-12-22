@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel de Control · Corrector PAU Historia da Arte</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>Panel de Control · APIs y Cascada</h1>
+        <p class="subtitle">Gestión cifrada de claves API, jerarquía de proveedores y subida de recursos con IA</p>
+      </div>
+      <div class="topbar-right">
+        <nav class="nav-tabs" aria-label="Navegación principal">
+          <a href="/" class="nav-tab">Corrector</a>
+          <a href="/panel" class="nav-tab active">Panel de Control</a>
+        </nav>
+        <div id="healthBadge" class="badge badge-neutral">Comprobando...</div>
+        <button type="button" id="logoutBtn" class="btn btn-secondary hidden" style="padding:0.35rem 0.75rem;font-size:0.82rem;">Cerrar sesión</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container layout">
+    <!-- TARJETA 1: CLAVES API CIFRADAS + CASCADA / JERARQUÍA -->
+    <form id="settingsForm" class="layout" style="padding-bottom:0;">
+      <section class="card">
+        <h2>1. Claves API (Cifradas con Fernet AES + HMAC)</h2>
+        <p class="subtitle" style="margin-bottom:1rem;">
+          Las claves guardadas aquí se cifran en el servidor (<code>data/settings.enc.json</code>) y nunca vuelven a enviarse en claro.
+        </p>
+
+        <div class="three-cols">
+          <div class="field-group">
+            <label for="cfgGeminiKey">Gemini API Key</label>
+            <input type="password" id="cfgGeminiKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
+            <small id="cfgGeminiStatus" class="hint">Comprobando...</small>
+            <label class="checkbox-label"><input type="checkbox" id="clearGeminiChk" /> Borrar clave guardada</label>
+          </div>
+
+          <div class="field-group">
+            <label for="cfgGroqKey">Groq API Key</label>
+            <input type="password" id="cfgGroqKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
+            <small id="cfgGroqStatus" class="hint">Comprobando...</small>
+            <label class="checkbox-label"><input type="checkbox" id="clearGroqChk" /> Borrar clave guardada</label>
+          </div>
+
+          <div class="field-group">
+            <label for="cfgOpenRouterKey">OpenRouter API Key</label>
+            <input type="password" id="cfgOpenRouterKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
+            <small id="cfgOpenRouterStatus" class="hint">Comprobando...</small>
+            <label class="checkbox-label"><input type="checkbox" id="clearOpenRouterChk" /> Borrar clave guardada</label>
+          </div>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:1.15rem 0;" />
+
+        <h3 style="margin:0 0 0.75rem;font-size:1rem;">Modelos asignados a cada proveedor</h3>
+        <div class="three-cols">
+          <div class="field-group">
+            <label for="cfgGeminiModel">Gemini principal</label>
+            <input type="text" id="cfgGeminiModel" class="text-input" />
+          </div>
+          <div class="field-group">
+            <label for="cfgGroqModel">Groq texto / nota</label>
+            <input type="text" id="cfgGroqModel" class="text-input" />
+          </div>
+          <div class="field-group">
+            <label for="cfgOpenRouterModel">OpenRouter (Visión + Nota)</label>
+            <input type="text" id="cfgOpenRouterModel" class="text-input" />
+          </div>
+        </div>
+
+        <div class="two-cols" style="margin-top:0.85rem;">
+          <div class="field-group">
+            <label for="cfgGeminiFallbackModel">Gemini respaldo</label>
+            <input type="text" id="cfgGeminiFallbackModel" class="text-input" />
+          </div>
+          <div class="field-group">
+            <label for="cfgGroqVisionModel">Groq Visión (OCR)</label>
+            <input type="text" id="cfgGroqVisionModel" class="text-input" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Jerarquía y Modo en Cascada</h2>
+        <p class="subtitle" style="margin-bottom:1rem;">
+          Define el orden de prioridad entre proveedores y si el sistema debe saltar automáticamente al siguiente cuando haya errores o saturación.
+        </p>
+
+        <div class="field-group" style="max-width:480px;margin-bottom:1rem;">
+          <label for="cascadeModeSelect">Forma de uso</label>
+          <select id="cascadeModeSelect">
+            <option value="cascade">En cascada según jerarquía (1º → 2º → 3º ante fallos)</option>
+            <option value="single">Solo usar el proveedor nº 1 (sin cascada)</option>
+          </select>
+        </div>
+
+        <div id="cascadeList" class="cascade-list"></div>
+
+        <div class="actions" style="margin-top:1.1rem;">
+          <button type="submit" id="saveSettingsBtn" class="btn btn-primary">Guardar claves cifradas, modelos y jerarquía</button>
+        </div>
+        <div id="settingsMsg" class="alert hidden" style="margin-top:0.75rem;"></div>
+      </section>
+    </form>
+
+    <!-- TARJETA 3: SUBIDA CON IA DE MODELOS, RÚBRICAS Y MATERIA -->
+    <section class="card">
+      <h2>3. Subir Modelos de Exámenes, Rúbricas o Materia con IA</h2>
+      <p class="subtitle" style="margin-bottom:1rem;">
+        Sube archivos <code>.pdf</code>, <code>.docx</code>, <code>.md</code> o <code>.txt</code>. La IA los clasifica por tipo y disciplina (Pintura / Arquitectura / Escultura) y puede generar una versión estructurada <code>_ia.md</code>.
+      </p>
+
+      <form id="resourceUploadForm" class="form-grid">
+        <div class="field-group">
+          <label for="resourceFilesInput">Archivos a subir</label>
+          <input type="file" id="resourceFilesInput" accept=".pdf,.docx,.md,.txt" multiple required />
+        </div>
+
+        <div class="two-cols">
+          <div class="field-group">
+            <label for="resourceTypeSelect">Tipo de documento</label>
+            <select id="resourceTypeSelect">
+              <option value="auto" selected>Automático (detectar con IA)</option>
+              <option value="modelo_examen">Modelo de examen (modelos_examen/)</option>
+              <option value="rubrica">Rúbrica / Criterios (rubricas/)</option>
+              <option value="materia">Materia / Solución (materia/)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="resourceDisciplinaSelect">Disciplina</label>
+            <select id="resourceDisciplinaSelect">
+              <option value="auto" selected>Automático (detectar con IA)</option>
+              <option value="pintura">Pintura</option>
+              <option value="arquitectura">Arquitectura</option>
+              <option value="escultura">Escultura</option>
+              <option value="general">General / Mixto</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-label">
+          <input type="checkbox" id="generarMarkdownChk" checked />
+          Analizar con IA y generar versión estructurada <code>_ia.md</code> lista para corregir
+        </label>
+
+        <div class="actions">
+          <button type="submit" id="uploadResourceBtn" class="btn btn-secondary">Subir y procesar con IA</button>
+        </div>
+        <div id="resourceUploadMsg" class="alert hidden"></div>
+      </form>
+    </section>
+  </main>
+
+  <script src="/static/panel.js"></script>
+</body>
+</html>

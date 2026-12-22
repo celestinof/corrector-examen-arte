@@ -11,163 +11,100 @@
     <div class="container topbar-inner">
       <div>
         <h1>Corrector PAU · Historia da Arte (CIUG)</h1>
-        <p class="subtitle">Arquitectura multi-agente con visión multimodal nativa (Gemini Free Tier · 15 RPM)</p>
+        <p class="subtitle">Corrección multi-agente con selección de examen, rúbrica, materia e cascada IA</p>
       </div>
-      <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
-        <div id="healthBadge" class="badge badge-neutral">Comprobando servidor...</div>
+      <div class="topbar-right">
+        <nav class="nav-tabs" aria-label="Navegación principal">
+          <a href="/" class="nav-tab active">Corrector</a>
+          <a href="/panel" class="nav-tab">Panel de Control</a>
+        </nav>
+        <div id="healthBadge" class="badge badge-neutral">Comprobando...</div>
         <button type="button" id="logoutBtn" class="btn btn-secondary hidden" style="padding:0.35rem 0.75rem;font-size:0.82rem;">Cerrar sesión</button>
       </div>
     </div>
   </header>
 
   <main class="container layout">
-    <details class="card" id="settingsPanel">
-      <summary style="cursor:pointer;font-weight:700;font-size:1.05rem;">
-        Configuración de Claves API (Cifradas) y Modelos
-      </summary>
-      <p class="subtitle" style="margin-top:0.4rem;">
-        Las claves introducidas aquí se cifran con <strong>Fernet (AES + HMAC)</strong> en el servidor y nunca se muestran de nuevo en claro.
-      </p>
-      <form id="settingsForm" class="form-grid" style="margin-top:1rem;">
-        <div class="three-cols">
-          <div class="field-group">
-            <label for="cfgGeminiKey">Gemini API Key</label>
-            <input type="password" id="cfgGeminiKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
-            <small id="cfgGeminiStatus" class="hint">Comprobando...</small>
-            <label class="checkbox-label"><input type="checkbox" id="clearGeminiChk" /> Borrar clave guardada</label>
-          </div>
-          <div class="field-group">
-            <label for="cfgGroqKey">Groq API Key</label>
-            <input type="password" id="cfgGroqKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
-            <small id="cfgGroqStatus" class="hint">Comprobando...</small>
-            <label class="checkbox-label"><input type="checkbox" id="clearGroqChk" /> Borrar clave guardada</label>
-          </div>
-          <div class="field-group">
-            <label for="cfgOpenRouterKey">OpenRouter API Key</label>
-            <input type="password" id="cfgOpenRouterKey" placeholder="Dejar vacío para mantener actual" autocomplete="off" />
-            <small id="cfgOpenRouterStatus" class="hint">Comprobando...</small>
-            <label class="checkbox-label"><input type="checkbox" id="clearOpenRouterChk" /> Borrar clave guardada</label>
+    <form id="batchForm" class="quad-grid">
+      <!-- CUADRO 1: EXAMEN -->
+      <section class="card box-card">
+        <div class="box-header">
+          <span class="step-num">1</span>
+          <div>
+            <h2>Cuadro de Exámenes</h2>
+            <p class="subtitle">Selecciona el examen modelo a corregir (enunciado de referencia)</p>
           </div>
         </div>
-
-        <div class="three-cols">
-          <div class="field-group">
-            <label for="cfgGeminiModel">Modelo Gemini principal</label>
-            <input type="text" id="cfgGeminiModel" class="text-input" />
-          </div>
-          <div class="field-group">
-            <label for="cfgGroqModel">Modelo Groq (texto/nota)</label>
-            <input type="text" id="cfgGroqModel" class="text-input" />
-          </div>
-          <div class="field-group">
-            <label for="cfgOpenRouterModel">Modelo OpenRouter por defecto</label>
-            <input type="text" id="cfgOpenRouterModel" class="text-input" />
-          </div>
-        </div>
-
-        <div class="two-cols">
-          <div class="field-group">
-            <label for="cfgGeminiFallbackModel">Modelo Gemini respaldo</label>
-            <input type="text" id="cfgGeminiFallbackModel" class="text-input" />
-          </div>
-          <div class="field-group">
-            <label for="cfgGroqVisionModel">Modelo Groq Visión (OCR)</label>
-            <input type="text" id="cfgGroqVisionModel" class="text-input" />
-          </div>
-        </div>
-
-        <div class="actions">
-          <button type="submit" id="saveSettingsBtn" class="btn btn-primary">Guardar y cifrar claves</button>
-        </div>
-        <div id="settingsMsg" class="alert hidden"></div>
-      </form>
-    </details>
-
-    <details class="card">
-      <summary style="cursor:pointer;font-weight:700;font-size:1.05rem;">
-        + Subir modelos de exámenes, rúbricas o materia con IA
-      </summary>
-      <p class="subtitle" style="margin-top:0.4rem;">
-        Sube archivos <code>.pdf</code>, <code>.docx</code>, <code>.md</code> o <code>.txt</code>. La IA puede clasificarlos automáticamente por tipo y disciplina (Pintura / Arquitectura / Escultura) y generar una guía/rúbrica estructurada en <code>.md</code>.
-      </p>
-      <form id="resourceUploadForm" class="form-grid" style="margin-top:1rem;">
         <div class="field-group">
-          <label for="resourceFilesInput">Archivos a subir</label>
-          <input type="file" id="resourceFilesInput" accept=".pdf,.docx,.md,.txt" multiple required />
+          <input type="search" id="examSearchInput" class="text-input" placeholder="Buscar examen (ej. Barroco, Grecia, Final...)" />
+          <select id="examModelSelect" size="6" class="listbox">
+            <option value="" selected>Ninguno (detectar preguntas directamente del PDF del alumno)</option>
+          </select>
+          <small id="examModelHint" class="hint">Cargando modelos de examen...</small>
         </div>
+      </section>
 
-        <div class="two-cols">
-          <div class="field-group">
-            <label for="resourceTypeSelect">Tipo de documento</label>
-            <select id="resourceTypeSelect">
-              <option value="auto" selected>Automático (detectar con IA)</option>
-              <option value="rubrica">Rúbrica / Criterios (rubricas/)</option>
-              <option value="modelo_examen">Modelo de examen (modelos_examen/)</option>
-              <option value="materia">Materia / Solución (materia/)</option>
-            </select>
-          </div>
-
-          <div class="field-group">
-            <label for="resourceDisciplinaSelect">Disciplina</label>
-            <select id="resourceDisciplinaSelect">
-              <option value="auto" selected>Automático (detectar con IA)</option>
-              <option value="pintura">Pintura</option>
-              <option value="arquitectura">Arquitectura</option>
-              <option value="escultura">Escultura</option>
-              <option value="general">General / Mixto</option>
-            </select>
+      <!-- CUADRO 2: RÚBRICA -->
+      <section class="card box-card">
+        <div class="box-header">
+          <span class="step-num">2</span>
+          <div>
+            <h2>Cuadro de Rúbrica</h2>
+            <p class="subtitle">Elige la disciplina y la rúbrica oficial del examen</p>
           </div>
         </div>
-
-        <label class="checkbox-label">
-          <input type="checkbox" id="generarMarkdownChk" checked />
-          Analizar con IA y generar versión estructurada <code>_ia.md</code> lista para corregir
-        </label>
-
-        <div class="actions">
-          <button type="submit" id="uploadResourceBtn" class="btn btn-secondary">Subir y procesar con IA</button>
+        <div class="field-group">
+          <label for="disciplinaSelect">Disciplina / Ámbito</label>
+          <select id="disciplinaSelect">
+            <option value="todas" selected>Todas / Mixto (Pintura, Arquitectura, Escultura)</option>
+            <option value="pintura">Pintura</option>
+            <option value="arquitectura">Arquitectura</option>
+            <option value="escultura">Escultura</option>
+          </select>
         </div>
-        <div id="resourceUploadMsg" class="alert hidden"></div>
-      </form>
-    </details>
-
-    <section class="card">
-      <h2>1. Subida de documentos</h2>
-      <form id="batchForm" class="form-grid">
-        <div id="rubricInfo" class="alert alert-info">
-          Comprobando rúbricas y materia disponible...
+        <div class="field-group">
+          <input type="search" id="rubricSearchInput" class="text-input" placeholder="Buscar rúbrica..." />
+          <select id="rubricSelect" size="5" class="listbox">
+            <option value="">Todas las compatibles con la disciplina</option>
+          </select>
+          <small id="rubricHint" class="hint">Cargando rúbricas...</small>
         </div>
+      </section>
 
-        <div class="two-cols">
-          <div class="field-group">
-            <label for="disciplinaSelect">Disciplina / Ámbito</label>
-            <select id="disciplinaSelect">
-              <option value="todas" selected>Todas / Mixto (Pintura, Arquitectura, Escultura)</option>
-              <option value="pintura">Pintura</option>
-              <option value="arquitectura">Arquitectura</option>
-              <option value="escultura">Escultura</option>
-            </select>
-            <small class="hint">Filtra las rúbricas y materia por disciplina y adapta el análisis técnico.</small>
+      <!-- CUADRO 3: MATERIAL -->
+      <section class="card box-card">
+        <div class="box-header">
+          <span class="step-num">3</span>
+          <div>
+            <h2>Cuadro de Material</h2>
+            <p class="subtitle">Selecciona los apuntes, guiones y soluciones para corregir</p>
           </div>
+        </div>
+        <div class="label-row">
+          <input type="search" id="materialSearchInput" class="text-input" placeholder="Buscar material o tema..." style="flex:1;" />
+          <div class="inline-actions">
+            <button type="button" id="selectAllMatBtn" class="btn-link">Todos</button>
+            <button type="button" id="clearMatBtn" class="btn-link">Ninguno</button>
+          </div>
+        </div>
+        <div id="materialsChecklist" class="checklist-box">Cargando material...</div>
+        <small id="materialCountHint" class="hint"></small>
+      </section>
 
-          <div class="field-group">
-            <label for="rubricSelect">Rúbrica a aplicar</label>
-            <select id="rubricSelect">
-              <option value="">Todas las compatibles con la disciplina</option>
-            </select>
-            <small class="hint">Se cargan de <code>rubricas/</code> (y <code>plantilla_correccion/</code>).</small>
+      <!-- CUADRO 4: BLOQUE DE PDFs DE ALUMNOS -->
+      <section class="card box-card">
+        <div class="box-header">
+          <span class="step-num">4</span>
+          <div>
+            <h2>Bloque de PDFs de Alumnos</h2>
+            <p class="subtitle">Sube los exámenes manuscritos escaneados para corregir en lote</p>
           </div>
         </div>
 
         <div class="field-group">
-          <div class="label-row">
-            <label>Materia de referencia (<code>materia/</code> y <code>soluciones/</code>)</label>
-            <div class="inline-actions">
-              <button type="button" id="selectAllMatBtn" class="btn-link">Seleccionar visibles</button>
-              <button type="button" id="clearMatBtn" class="btn-link">Ninguna</button>
-            </div>
-          </div>
-          <div id="materialsChecklist" class="checklist-box">Cargando materia...</div>
+          <label for="examenesInput">Archivos PDF de alumnos (uno o varios)</label>
+          <input type="file" id="examenesInput" accept="application/pdf,.pdf" multiple required />
+          <ul id="selectedFilesList" class="file-list"></ul>
         </div>
 
         <div class="rules-row">
@@ -182,44 +119,32 @@
         </div>
 
         <div class="field-group">
-          <label for="examenesInput">PDFs de Exámenes Manuscritos (uno o varios en lote)</label>
-          <input type="file" id="examenesInput" accept="application/pdf,.pdf" multiple required />
-          <small class="hint">Se procesarán en cola respetando el límite de 15 peticiones/minuto.</small>
-          <ul id="selectedFilesList" class="file-list"></ul>
-        </div>
-
-        <div class="field-group">
-          <label for="modelSelect">Proveedor y Modelo para procesar este lote</label>
+          <label for="modelSelect">Modo de ejecución (jerarquía del <a href="/panel">Panel de Control</a>)</label>
           <select id="modelSelect">
-            <option value="auto|" selected>Automático (Cadena: Gemini → Groq → OpenRouter)</option>
-            <optgroup label="Gemini">
+            <option value="auto|" selected>Usar jerarquía y cascada del Panel de Control</option>
+            <optgroup label="Forzar proveedor principal">
               <option value="gemini|gemini-3.5-flash">Gemini · gemini-3.5-flash</option>
               <option value="gemini|gemini-3.5-flash-lite">Gemini · gemini-3.5-flash-lite</option>
-            </optgroup>
-            <optgroup label="Groq">
-              <option value="groq|openai/gpt-oss-120b">Groq · openai/gpt-oss-120b (Visión: Llama 4 Maverick)</option>
-            </optgroup>
-            <optgroup label="OpenRouter">
-              <option value="openrouter|google/gemini-3.5-flash">OpenRouter · google/gemini-3.5-flash (Visión + Corrección)</option>
+              <option value="groq|openai/gpt-oss-120b">Groq · openai/gpt-oss-120b (+ Llama 4 Maverick OCR)</option>
+              <option value="openrouter|google/gemini-3.5-flash">OpenRouter · google/gemini-3.5-flash</option>
               <option value="openrouter|deepseek/deepseek-chat">OpenRouter · deepseek/deepseek-chat</option>
               <option value="openrouter|anthropic/claude-haiku-4.5">OpenRouter · anthropic/claude-haiku-4.5</option>
-              <option value="openrouter|nvidia/nemotron-3-ultra-550b-a55b:free">OpenRouter · nvidia/nemotron-3-ultra-550b-a55b:free</option>
             </optgroup>
           </select>
-          <small id="apiKeyHint" class="hint">Si el proveedor elegido falla, saltará automáticamente a los demás configurados.</small>
+          <small id="cascadeHint" class="hint">Cargando configuración de cascada...</small>
         </div>
 
         <div class="actions">
-          <button type="submit" id="submitBtn" class="btn btn-primary">Iniciar corrección por lotes</button>
+          <button type="submit" id="submitBtn" class="btn btn-primary" style="width:100%;">Iniciar corrección por lotes</button>
         </div>
         <div id="formError" class="alert alert-error hidden"></div>
-      </form>
-    </section>
+      </section>
+    </form>
 
     <section id="batchSection" class="card hidden">
       <div class="section-header">
         <div>
-          <h2>2. Estado de la cola y resultados</h2>
+          <h2>Resultados del lote</h2>
           <p id="batchMeta" class="subtitle"></p>
         </div>
         <div class="export-actions">

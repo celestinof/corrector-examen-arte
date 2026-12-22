@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.knowledge_loader import (
     extract_text_from_bytes,
+    format_exam_models_context,
     format_materials_context,
     format_rubrics_context,
 )
@@ -93,6 +94,7 @@ A túa tarefa é emitir a cualificación oficial e o feedback en formato JSON es
 @dataclass
 class CorrectionOptions:
     disciplina: str = "todas"  # todas | pintura | arquitectura | escultura
+    exam_model_ids: list[str] | None = None
     rubric_ids: list[str] | None = None
     material_ids: list[str] | None = None
     penalizar_ortografia: bool = True
@@ -110,6 +112,8 @@ class ProviderConfig:
     openrouter_api_key: str = ""
     openrouter_model: str = "google/gemini-3.5-flash"
     preferred_provider: str = "auto"  # auto | gemini | groq | openrouter
+    cascade_mode: str = "cascade"  # cascade | single
+    cascade_order: list[str] | None = None
 
 
 StageCallback = Callable[[str], Awaitable[None]]
@@ -215,12 +219,20 @@ async def _call_openai_compat(
     return response.choices[0].message.content or ""
 
 
-def _ordered_providers(preferred: str) -> list[str]:
-    base = ["gemini", "groq", "openrouter"]
-    p = (preferred or "auto").lower()
-    if p in base:
-        return [p] + [x for x in base if x != p]
-    return base
+def _ordered_providers(
+    preferred: str,
+    cascade_order: list[str] | None = None,
+    cascade_mode: str = "cascade",
+) -> list[str]:
+    base = [p for p in (cascade_order or ["gemini", "groq", "openrouter"]) if p in ("gemini", "groq", "openrouter")]
+    for p in ("gemini", "groq", "openrouter"):
+        if p not in base:
+            base.append(p)
+    pref = (preferred or "auto").lower()
+    ordered = [pref] + [x for x in base if x != pref] if pref in base else base
+    if cascade_mode == "single":
+        return ordered[:1]
+    return ordered
 
 
 async def _run_vision_openai_compat(
@@ -265,7 +277,7 @@ async def _run_ocr_with_fallback(
 ) -> tuple[str, str]:
     errors: list[str] = []
 
-    for provider in _ordered_providers(config.preferred_provider):
+    for provider in _ordered_providers(config.preferred_provider, config.cascade_order, config.cascade_mode):
         if provider == "gemini" and config.gemini_api_key and gemini_client is not None:
             gemini_models = [config.gemini_model]
             if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
@@ -330,7 +342,7 @@ async def _run_text_with_fallback(
     errors: list[str] = []
     joined_prompt = "\n\n".join(prompt_parts)
 
-    for provider in _ordered_providers(config.preferred_provider):
+    for provider in _ordered_providers(config.preferred_provider, config.cascade_order, config.cascade_mode):
         if provider == "gemini" and config.gemini_api_key and gemini_client is not None:
             gemini_models = [config.gemini_model]
             if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
@@ -400,7 +412,7 @@ async def _run_json_with_fallback(
         + f"\n\n=== ESQUEMA JSON OBLIGATORIO ===\nResponde ÚNICAMENTE con un objeto JSON válido que cumpla este JSON Schema:\n{schema_json}"
     )
 
-    for provider in _ordered_providers(config.preferred_provider):
+    for provider in _ordered_providers(config.preferred_provider, config.cascade_order, config.cascade_mode):
         if provider == "gemini" and config.gemini_api_key and gemini_client is not None:
             gemini_models = [config.gemini_model]
             if config.gemini_fallback_model and config.gemini_fallback_model != config.gemini_model:
@@ -648,6 +660,7 @@ async def run_correction_pipeline(
         # 2. Agente Analista Curricular (Texto)
         if on_stage:
             await on_stage("analysis")
+        exam_models_context, _ = format_exam_models_context(opts.exam_model_ids)
         rubrics_context, _ = format_rubrics_context(opts.rubric_ids, disciplina_key)
         materials_context, _ = format_materials_context(opts.material_ids, disciplina_key)
         prompt_analyst = PROMPT_ART_HISTORIAN.format(
@@ -656,6 +669,8 @@ async def run_correction_pipeline(
             ortografia_rule=ortografia_rule_analyst,
         )
         analyst_parts: list[str] = [prompt_analyst]
+        if exam_models_context:
+            analyst_parts.append(exam_models_context)
         if rubrics_context:
             analyst_parts.append(rubrics_context)
         if materials_context:
@@ -681,6 +696,8 @@ async def run_correction_pipeline(
             ortografia_calc_rule=ortografia_calc_rule,
         )
         grader_parts: list[str] = [prompt_grader]
+        if exam_models_context:
+            grader_parts.append(exam_models_context)
         if rubrics_context:
             grader_parts.append(rubrics_context)
         if materials_context:

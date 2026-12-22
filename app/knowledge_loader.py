@@ -314,3 +314,23 @@ def format_materials_context(
     if not used_ids:
         return "", []
     return "\n".join(blocks), used_ids
+
+
+def format_exam_models_context(
+    selected_ids: list[str] | None = None,
+) -> tuple[str, list[str]]:
+    """Formatea el modelo/enunciado de examen seleccionado para enviarlo a los agentes."""
+    if not selected_ids:
+        return "", []
+    id_set = set(selected_ids)
+    docs = [d for d in list_exam_model_docs() if d.id in id_set]
+    blocks = ["=== ENUNCIADO DO EXAME MODELO A CORRIXIR ==="]
+    used_ids: list[str] = []
+    for doc in docs:
+        content = _read_resource_text(doc.path)
+        if content:
+            used_ids.append(doc.id)
+            blocks.append(f"\n--- Modelo de exame [{doc.category}]: {doc.id} ---\n{content}")
+    if not used_ids:
+        return "", []
+    return "\n".join(blocks), used_ids

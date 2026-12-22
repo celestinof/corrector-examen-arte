@@ -80,6 +80,13 @@ async def login_page(request: Request):
     return FileResponse(STATIC_DIR / "login.html")
 
 
+@app.get("/panel")
+async def panel_page(request: Request):
+    if is_auth_enabled() and not get_current_user(request):
+        return RedirectResponse(url="/login", status_code=302)
+    return FileResponse(STATIC_DIR / "panel.html")
+
+
 @app.post("/api/auth/login")
 async def login_api(
     username: str = Form(...),
@@ -133,6 +140,8 @@ async def health(request: Request) -> dict[str, object]:
             "groq": bool(eff["groq_api_key"]),
             "openrouter": bool(eff["openrouter_api_key"]),
         },
+        "cascade_mode": eff["cascade_mode"],
+        "cascade_order": eff["cascade_order"],
         "solutions_loaded": [name for name, _ in guides],
         "rubrics_loaded": [name for name, _ in rubrics],
     }
@@ -140,7 +149,7 @@ async def health(request: Request) -> dict[str, object]:
 
 @app.get("/api/settings")
 async def get_settings(_user: str = Depends(require_auth)) -> dict[str, object]:
-    """Devuelve las claves enmascaradas y los modelos configurados."""
+    """Devuelve las claves enmascaradas, modelos y cascada configurados."""
     return get_public_settings_summary()
 
 
@@ -157,9 +166,12 @@ async def update_settings(
     groq_vision_model: str = Form(""),
     groq_model: str = Form(""),
     openrouter_model: str = Form(""),
+    cascade_mode: str = Form(""),
+    cascade_order: str = Form(""),
     _user: str = Depends(require_auth),
 ) -> dict[str, object]:
-    """Cifra con Fernet las claves API recibidas y guarda los modelos por defecto."""
+    """Cifra con Fernet las claves API recibidas y guarda modelos y jerarquía en cascada."""
+    parsed_order = _parse_id_list(cascade_order) if cascade_order.strip() else None
     return save_encrypted_settings(
         gemini_api_key=gemini_api_key,
         groq_api_key=groq_api_key,
@@ -174,6 +186,8 @@ async def update_settings(
             "groq_model": groq_model,
             "openrouter_model": openrouter_model,
         },
+        cascade_mode=cascade_mode.strip() or None,
+        cascade_order=parsed_order,
     )
 
 
@@ -223,6 +237,8 @@ def _build_provider_config(
         openrouter_api_key=eff["openrouter_api_key"],
         openrouter_model=openrouter_model,
         preferred_provider=prov,
+        cascade_mode=eff["cascade_mode"],
+        cascade_order=eff["cascade_order"],
     )
 
 
@@ -334,6 +350,7 @@ async def create_batch(
     preferred_provider: str = Form("auto"),
     api_key: str = Form(""),
     disciplina: str = Form("todas"),
+    exam_model_ids: str = Form(""),
     rubric_ids: str = Form(""),
     material_ids: str = Form(""),
     penalizar_ortografia: bool = Form(True),
@@ -349,20 +366,29 @@ async def create_batch(
     ):
         raise HTTPException(
             status_code=400,
-            detail="Falta al menos una clave de IA (configúrala en el panel de claves cifradas o en .env/Portainer).",
+            detail="Falta al menos una clave de IA (configúrala en el Panel de Control o en .env/Portainer).",
         )
 
     if not examenes_pdf:
         raise HTTPException(status_code=400, detail="Debes subir al menos un examen en PDF.")
 
+    selected_exam_model_ids = _parse_id_list(exam_model_ids)
     selected_rubric_ids = _parse_id_list(rubric_ids)
     selected_material_ids = _parse_id_list(material_ids)
+
+    all_exam_models = list_exam_model_docs()
+    if selected_exam_model_ids:
+        exam_id_set = set(selected_exam_model_ids)
+        active_exam_models = [e for e in all_exam_models if e.id in exam_id_set]
+        exam_model_names = ", ".join(e.name for e in active_exam_models)
+    else:
+        exam_model_names = "Ninguno (detectar del PDF)"
 
     all_rubrics = list_rubric_docs()
     if not all_rubrics:
         raise HTTPException(
             status_code=400,
-            detail="No hay ninguna rúbrica (.md, .txt, .pdf) en rubricas/ ni en plantilla_correccion/.",
+            detail="No hay ninguna rúbrica (.md, .txt, .pdf, .docx) en rubricas/ ni en plantilla_correccion/.",
         )
 
     if selected_rubric_ids:
@@ -392,6 +418,7 @@ async def create_batch(
     )
     correction_options = CorrectionOptions(
         disciplina=disciplina.strip().lower() or "todas",
+        exam_model_ids=selected_exam_model_ids,
         rubric_ids=selected_rubric_ids,
         material_ids=selected_material_ids,
         penalizar_ortografia=penalizar_ortografia,
@@ -400,6 +427,7 @@ async def create_batch(
 
     batch = batch_manager.create_batch(
         criterios_filename=criterios_filename,
+        exam_model_names=exam_model_names,
         examenes=examenes_data,
         model=selected_model,
         provider_config=provider_config,

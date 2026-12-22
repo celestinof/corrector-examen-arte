@@ -1,43 +1,27 @@
 const healthBadge = document.getElementById("healthBadge");
 const logoutBtn = document.getElementById("logoutBtn");
-const apiKeyHint = document.getElementById("apiKeyHint");
-const modelSelect = document.getElementById("modelSelect");
 
-const settingsForm = document.getElementById("settingsForm");
-const cfgGeminiKey = document.getElementById("cfgGeminiKey");
-const cfgGroqKey = document.getElementById("cfgGroqKey");
-const cfgOpenRouterKey = document.getElementById("cfgOpenRouterKey");
-const clearGeminiChk = document.getElementById("clearGeminiChk");
-const clearGroqChk = document.getElementById("clearGroqChk");
-const clearOpenRouterChk = document.getElementById("clearOpenRouterChk");
-const cfgGeminiStatus = document.getElementById("cfgGeminiStatus");
-const cfgGroqStatus = document.getElementById("cfgGroqStatus");
-const cfgOpenRouterStatus = document.getElementById("cfgOpenRouterStatus");
-const cfgGeminiModel = document.getElementById("cfgGeminiModel");
-const cfgGeminiFallbackModel = document.getElementById("cfgGeminiFallbackModel");
-const cfgGroqVisionModel = document.getElementById("cfgGroqVisionModel");
-const cfgGroqModel = document.getElementById("cfgGroqModel");
-const cfgOpenRouterModel = document.getElementById("cfgOpenRouterModel");
-const saveSettingsBtn = document.getElementById("saveSettingsBtn");
-const settingsMsg = document.getElementById("settingsMsg");
-const resourceUploadForm = document.getElementById("resourceUploadForm");
-const resourceFilesInput = document.getElementById("resourceFilesInput");
-const resourceTypeSelect = document.getElementById("resourceTypeSelect");
-const resourceDisciplinaSelect = document.getElementById("resourceDisciplinaSelect");
-const generarMarkdownChk = document.getElementById("generarMarkdownChk");
-const uploadResourceBtn = document.getElementById("uploadResourceBtn");
-const resourceUploadMsg = document.getElementById("resourceUploadMsg");
+const examSearchInput = document.getElementById("examSearchInput");
+const examModelSelect = document.getElementById("examModelSelect");
+const examModelHint = document.getElementById("examModelHint");
 
-const rubricInfo = document.getElementById("rubricInfo");
 const disciplinaSelect = document.getElementById("disciplinaSelect");
+const rubricSearchInput = document.getElementById("rubricSearchInput");
 const rubricSelect = document.getElementById("rubricSelect");
+const rubricHint = document.getElementById("rubricHint");
+
+const materialSearchInput = document.getElementById("materialSearchInput");
 const materialsChecklist = document.getElementById("materialsChecklist");
+const materialCountHint = document.getElementById("materialCountHint");
 const selectAllMatBtn = document.getElementById("selectAllMatBtn");
 const clearMatBtn = document.getElementById("clearMatBtn");
-const penalizarOrtografiaChk = document.getElementById("penalizarOrtografiaChk");
-const prohibirMezclaChk = document.getElementById("prohibirMezclaChk");
+
 const examenesInput = document.getElementById("examenesInput");
 const selectedFilesList = document.getElementById("selectedFilesList");
+const penalizarOrtografiaChk = document.getElementById("penalizarOrtografiaChk");
+const prohibirMezclaChk = document.getElementById("prohibirMezclaChk");
+const modelSelect = document.getElementById("modelSelect");
+const cascadeHint = document.getElementById("cascadeHint");
 const batchForm = document.getElementById("batchForm");
 const submitBtn = document.getElementById("submitBtn");
 const formError = document.getElementById("formError");
@@ -53,12 +37,12 @@ const exportCsvBtn = document.getElementById("exportCsvBtn");
 let activeBatchId = null;
 let pollTimer = null;
 let latestBatchData = null;
-let availableResources = { rubrics: [], materials: [] };
+let availableResources = { rubrics: [], materials: [], exam_models: [] };
 
 const STAGE_LABELS = {
   queued: "En cola",
   ocr: "1/3 Transcripción OCR",
-  analysis: "2/3 Análise CIUG",
+  analysis: "2/3 Análise",
   grading: "3/3 Avaliación e Nota",
   done: "Completado",
   error: "Erro",
@@ -81,160 +65,126 @@ async function checkHealth() {
     if (data.auth_required) {
       logoutBtn.classList.remove("hidden");
     }
+
     const providers = data.providers_configured || {};
     const activeProviders = Object.entries(providers)
       .filter(([, enabled]) => enabled)
       .map(([name]) => name);
-    healthBadge.textContent = `Servidor activo · ${activeProviders.join(" + ") || "sin claves"}`;
-    healthBadge.className = "badge badge-ok";
-    if (activeProviders.length > 0) {
-      apiKeyHint.textContent = `Proveedores listos (${activeProviders.join(", ")}). Si el modelo elegido falla, saltará automáticamente a los demás.`;
-    } else {
-      apiKeyHint.textContent = "Configura al menos una clave en el panel superior de Claves API.";
-    }
-    const rubrics = Array.isArray(data.rubrics_loaded) ? data.rubrics_loaded : [];
-    const solutions = Array.isArray(data.solutions_loaded) ? data.solutions_loaded : [];
-    if (rubrics.length > 0) {
-      rubricInfo.className = "alert alert-info";
-      rubricInfo.textContent = `Recursos cargados: ${rubrics.length} rúbricas · ${solutions.length} documentos de materia/soluciones disponibles.`;
-    } else {
-      rubricInfo.className = "alert alert-error";
-      rubricInfo.textContent = "No se encontró ninguna rúbrica disponible.";
-    }
-    await Promise.all([loadResources(), loadSettings()]);
+    healthBadge.textContent = `APIs: ${activeProviders.join(" + ") || "ninguna"}`;
+    healthBadge.className = activeProviders.length ? "badge badge-ok" : "badge badge-warn";
+
+    const orderText = (data.cascade_order || ["gemini", "groq", "openrouter"]).join(" → ");
+    const modeLabel = data.cascade_mode === "single" ? "Solo el 1º" : "En cascada";
+    cascadeHint.textContent = `Jerarquía (${modeLabel}): ${orderText}`;
+
+    await Promise.all([loadResources(), loadSavedOpenRouterOption()]);
   } catch {
-    healthBadge.textContent = "Sin conexión con el backend";
+    healthBadge.textContent = "Sin conexión";
     healthBadge.className = "badge badge-err";
   }
 }
 
-function formatKeyStatus(info) {
-  if (!info || !info.configured) return "No configurada";
-  const origen = info.source === "panel" ? "cifrada en panel" : ".env / Portainer";
-  return `Activa (${origen}): ${info.masked}`;
-}
-
-function applySettingsUI(s) {
-  const keys = s.keys || {};
-  cfgGeminiStatus.textContent = formatKeyStatus(keys.gemini);
-  cfgGroqStatus.textContent = formatKeyStatus(keys.groq);
-  cfgOpenRouterStatus.textContent = formatKeyStatus(keys.openrouter);
-
-  const m = s.models || {};
-  cfgGeminiModel.value = m.gemini_model || "";
-  cfgGeminiFallbackModel.value = m.gemini_fallback_model || "";
-  cfgGroqVisionModel.value = m.groq_vision_model || "";
-  cfgGroqModel.value = m.groq_model || "";
-  cfgOpenRouterModel.value = m.openrouter_model || "";
-
-  if (m.openrouter_model) {
-    const customVal = `openrouter|${m.openrouter_model}`;
-    if (!Array.from(modelSelect.options).some((o) => o.value === customVal)) {
-      const opt = document.createElement("option");
-      opt.value = customVal;
-      opt.textContent = `OpenRouter · ${m.openrouter_model} (guardado)`;
-      modelSelect.appendChild(opt);
-    }
-  }
-}
-
-async function loadSettings() {
+async function loadSavedOpenRouterOption() {
   try {
     const res = await fetch("/api/settings");
     if (!res.ok) return;
     const data = await res.json();
-    applySettingsUI(data);
+    const m = (data.models || {}).openrouter_model;
+    if (m) {
+      const val = `openrouter|${m}`;
+      if (!Array.from(modelSelect.options).some((o) => o.value === val)) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = `OpenRouter · ${m} (guardado)`;
+        modelSelect.appendChild(opt);
+      }
+    }
   } catch {
-    // Ignorar error transitorio
+    // ignorar
   }
 }
-
-settingsForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  settingsMsg.classList.add("hidden");
-  saveSettingsBtn.disabled = true;
-  saveSettingsBtn.textContent = "Cifrando y guardando...";
-
-  try {
-    const formData = new FormData();
-    formData.append("gemini_api_key", cfgGeminiKey.value.trim());
-    formData.append("groq_api_key", cfgGroqKey.value.trim());
-    formData.append("openrouter_api_key", cfgOpenRouterKey.value.trim());
-    formData.append("clear_gemini", clearGeminiChk.checked ? "true" : "false");
-    formData.append("clear_groq", clearGroqChk.checked ? "true" : "false");
-    formData.append("clear_openrouter", clearOpenRouterChk.checked ? "true" : "false");
-    formData.append("gemini_model", cfgGeminiModel.value.trim());
-    formData.append("gemini_fallback_model", cfgGeminiFallbackModel.value.trim());
-    formData.append("groq_vision_model", cfgGroqVisionModel.value.trim());
-    formData.append("groq_model", cfgGroqModel.value.trim());
-    formData.append("openrouter_model", cfgOpenRouterModel.value.trim());
-
-    const res = await fetch("/api/settings", { method: "POST", body: formData });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.detail || "Error al guardar la configuración.");
-    }
-    cfgGeminiKey.value = "";
-    cfgGroqKey.value = "";
-    cfgOpenRouterKey.value = "";
-    clearGeminiChk.checked = false;
-    clearGroqChk.checked = false;
-    clearOpenRouterChk.checked = false;
-    applySettingsUI(data);
-
-    settingsMsg.className = "alert alert-info";
-    settingsMsg.textContent = "Claves cifradas y configuración guardada correctamente.";
-    settingsMsg.classList.remove("hidden");
-    await checkHealth();
-  } catch (err) {
-    settingsMsg.className = "alert alert-error";
-    settingsMsg.textContent = err.message;
-    settingsMsg.classList.remove("hidden");
-  } finally {
-    saveSettingsBtn.disabled = false;
-    saveSettingsBtn.textContent = "Guardar y cifrar claves";
-  }
-});
 
 async function loadResources() {
   try {
     const res = await fetch("/api/resources");
+    if (res.status === 401) {
+      window.location.href = "/login";
+      return;
+    }
     if (!res.ok) return;
     availableResources = await res.json();
-    renderResourceSelectors();
+    renderExamModels();
+    renderRubrics();
+    renderMaterials();
   } catch {
     materialsChecklist.textContent = "Error al cargar los recursos.";
   }
 }
 
-function renderResourceSelectors() {
+function renderExamModels() {
+  const q = examSearchInput.value.trim().toLowerCase();
+  const all = availableResources.exam_models || [];
+  const filtered = all.filter((e) => !q || e.name.toLowerCase().includes(q));
+  const current = examModelSelect.value;
+
+  examModelSelect.innerHTML = `<option value="">Ninguno (detectar preguntas directamente del PDF del alumno)</option>`;
+  for (const e of filtered) {
+    const opt = document.createElement("option");
+    opt.value = e.id;
+    opt.textContent = e.category !== "general" ? `[${e.category.toUpperCase()}] ${e.name}` : e.name;
+    examModelSelect.appendChild(opt);
+  }
+  if (current && filtered.some((e) => e.id === current)) {
+    examModelSelect.value = current;
+  } else {
+    examModelSelect.value = "";
+  }
+  examModelHint.textContent = `${filtered.length} de ${all.length} modelos de examen disponibles.`;
+}
+
+function renderRubrics() {
   const disciplina = disciplinaSelect.value;
+  const q = rubricSearchInput.value.trim().toLowerCase();
   const matchesDisciplina = (cat) =>
     disciplina === "todas" || cat === disciplina || cat === "general";
 
-  const visibleRubrics = (availableResources.rubrics || []).filter((r) =>
-    matchesDisciplina(r.category)
+  const visible = (availableResources.rubrics || []).filter(
+    (r) => matchesDisciplina(r.category) && (!q || r.name.toLowerCase().includes(q))
   );
-  const currentRubric = rubricSelect.value;
-  rubricSelect.innerHTML = `<option value="">Todas las compatibles (${visibleRubrics.length})</option>`;
-  for (const r of visibleRubrics) {
+  const current = rubricSelect.value;
+
+  rubricSelect.innerHTML = `<option value="">Todas las compatibles (${visible.length})</option>`;
+  for (const r of visible) {
     const opt = document.createElement("option");
     opt.value = r.id;
     opt.textContent = `[${r.category.toUpperCase()}] ${r.name}`;
     rubricSelect.appendChild(opt);
   }
-  if (visibleRubrics.some((r) => r.id === currentRubric)) {
-    rubricSelect.value = currentRubric;
+  if (current && visible.some((r) => r.id === current)) {
+    rubricSelect.value = current;
+  } else {
+    rubricSelect.value = "";
   }
+  rubricHint.textContent = `${visible.length} rúbricas mostradas.`;
+}
 
-  const visibleMaterials = (availableResources.materials || []).filter((m) =>
-    matchesDisciplina(m.category)
+function renderMaterials() {
+  const disciplina = disciplinaSelect.value;
+  const q = materialSearchInput.value.trim().toLowerCase();
+  const matchesDisciplina = (cat) =>
+    disciplina === "todas" || cat === disciplina || cat === "general";
+
+  const visible = (availableResources.materials || []).filter(
+    (m) => matchesDisciplina(m.category) && (!q || m.name.toLowerCase().includes(q))
   );
-  if (visibleMaterials.length === 0) {
-    materialsChecklist.innerHTML = `<span class="hint">No hay archivos de materia (.md, .txt, .pdf) para esta disciplina.</span>`;
+
+  if (visible.length === 0) {
+    materialsChecklist.innerHTML = `<span class="hint">No hay archivos de materia que coincidan con el filtro.</span>`;
+    materialCountHint.textContent = "0 materiales mostrados.";
     return;
   }
-  materialsChecklist.innerHTML = visibleMaterials
+
+  materialsChecklist.innerHTML = visible
     .map(
       (m) => `
       <label class="checkbox-label">
@@ -245,9 +195,16 @@ function renderResourceSelectors() {
     `
     )
     .join("");
+  materialCountHint.textContent = `${visible.length} materiales seleccionados por defecto (desmarca los que no entren en este examen).`;
 }
 
-disciplinaSelect.addEventListener("change", renderResourceSelectors);
+examSearchInput.addEventListener("input", renderExamModels);
+rubricSearchInput.addEventListener("input", renderRubrics);
+materialSearchInput.addEventListener("input", renderMaterials);
+disciplinaSelect.addEventListener("change", () => {
+  renderRubrics();
+  renderMaterials();
+});
 
 selectAllMatBtn.addEventListener("click", () => {
   materialsChecklist
@@ -265,68 +222,6 @@ clearMatBtn.addEventListener("click", () => {
     });
 });
 
-function getSelectedProviderAndModel() {
-  const raw = modelSelect.value || "auto|";
-  const [provider, model] = raw.split("|");
-  return { provider: provider || "auto", model: model || "" };
-}
-
-resourceUploadForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  resourceUploadMsg.classList.add("hidden");
-
-  const files = Array.from(resourceFilesInput.files || []);
-  if (files.length === 0) return;
-
-  const { provider, model } = getSelectedProviderAndModel();
-  const formData = new FormData();
-  for (const f of files) {
-    formData.append("files", f);
-  }
-  formData.append("target_type", resourceTypeSelect.value);
-  formData.append("disciplina", resourceDisciplinaSelect.value);
-  formData.append("generar_markdown", generarMarkdownChk.checked ? "true" : "false");
-  formData.append("preferred_provider", provider);
-  formData.append("model", model);
-
-  uploadResourceBtn.disabled = true;
-  uploadResourceBtn.textContent = "Procesando con IA...";
-
-  try {
-    const res = await fetch("/api/resources/upload", {
-      method: "POST",
-      body: formData,
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.detail || "No se pudo subir el archivo.");
-    }
-    const summaryLines = (data.uploaded || []).map((u) => {
-      const base = `${u.saved.source_dir}/${u.saved.name} [${u.saved.category}]`;
-      return u.generated_markdown
-        ? `${base} + ${u.generated_markdown.source_dir}/${u.generated_markdown.name}`
-        : base;
-    });
-    resourceUploadMsg.className = "alert alert-info";
-    resourceUploadMsg.textContent = `Guardado correctamente: ${summaryLines.join(" | ")}`;
-    resourceUploadMsg.classList.remove("hidden");
-    resourceFilesInput.value = "";
-    await logoutBtn.addEventListener("click", async () => {
-  await fetch("/api/auth/logout", { method: "POST" });
-  window.location.href = "/login";
-});
-
-checkHealth();
-  } catch (err) {
-    resourceUploadMsg.className = "alert alert-error";
-    resourceUploadMsg.textContent = err.message;
-    resourceUploadMsg.classList.remove("hidden");
-  } finally {
-    uploadResourceBtn.disabled = false;
-    uploadResourceBtn.textContent = "Subir y procesar con IA";
-  }
-});
-
 examenesInput.addEventListener("change", () => {
   selectedFilesList.innerHTML = "";
   const files = Array.from(examenesInput.files || []);
@@ -338,13 +233,19 @@ examenesInput.addEventListener("change", () => {
   }
 });
 
+function getSelectedProviderAndModel() {
+  const raw = modelSelect.value || "auto|";
+  const [provider, model] = raw.split("|");
+  return { provider: provider || "auto", model: model || "" };
+}
+
 batchForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   formError.classList.add("hidden");
 
   const examenes = Array.from(examenesInput.files || []);
   if (examenes.length === 0) {
-    showError("Debes seleccionar al menos un examen en PDF.");
+    showError("Debes seleccionar al menos un PDF de alumno en el Cuadro 4.");
     return;
   }
 
@@ -356,6 +257,9 @@ batchForm.addEventListener("submit", async (e) => {
   formData.append("preferred_provider", provider);
   formData.append("model", model);
   formData.append("disciplina", disciplinaSelect.value);
+  if (examModelSelect.value) {
+    formData.append("exam_model_ids", examModelSelect.value);
+  }
   if (rubricSelect.value) {
     formData.append("rubric_ids", rubricSelect.value);
   }
@@ -374,6 +278,10 @@ batchForm.addEventListener("submit", async (e) => {
       method: "POST",
       body: formData,
     });
+    if (res.status === 401) {
+      window.location.href = "/login";
+      return;
+    }
     const data = await res.json();
     if (!res.ok) {
       throw new Error(data.detail || "No se pudo crear el lote.");
@@ -412,7 +320,7 @@ function startPolling() {
         pollTimer = null;
       }
     } catch {
-      // Reintentar en el siguiente tick
+      // reintentar
     }
   }, 2000);
 }
@@ -422,7 +330,7 @@ function renderBatch(batch) {
   const finished = summary.completed + summary.errors;
   const pct = summary.total > 0 ? Math.round((finished / summary.total) * 100) : 0;
 
-  batchMeta.textContent = `Lote ${batch.batch_id} · Rúbrica: ${batch.criterios_filename} · Modelo: ${batch.model}`;
+  batchMeta.textContent = `Lote ${batch.batch_id} · Examen: ${batch.exam_model_names || "-"} · Rúbrica: ${batch.criterios_filename} · Modelo: ${batch.model}`;
   progressFill.style.width = `${pct}%`;
   progressText.textContent = `${finished} / ${summary.total} procesados (${summary.completed} completados, ${summary.errors} errores)`;
 

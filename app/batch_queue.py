@@ -38,6 +38,7 @@ class BatchJob:
     criterios_filename: str
     model: str
     provider_config: ProviderConfig
+    exam_model_names: str = ""
     correction_options: CorrectionOptions = field(default_factory=CorrectionOptions)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     items: list[ExamJobItem] = field(default_factory=list)
@@ -59,6 +60,7 @@ class BatchJob:
         return {
             "batch_id": self.batch_id,
             "criterios_filename": self.criterios_filename,
+            "exam_model_names": self.exam_model_names,
             "model": self.model,
             "created_at": self.created_at,
             "status": batch_status,
@@ -98,6 +100,7 @@ class BatchQueueManager:
         self,
         *,
         criterios_filename: str,
+        exam_model_names: str = "",
         examenes: list[tuple[str, bytes]],
         model: str,
         provider_config: ProviderConfig,
@@ -115,6 +118,7 @@ class BatchQueueManager:
         batch = BatchJob(
             batch_id=batch_id,
             criterios_filename=criterios_filename,
+            exam_model_names=exam_model_names,
             model=model,
             provider_config=provider_config,
             correction_options=correction_options or CorrectionOptions(),

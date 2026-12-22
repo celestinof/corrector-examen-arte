@@ -85,11 +85,29 @@ def _write_raw_store(data: dict[str, Any]) -> None:
         pass
 
 
+VALID_PROVIDERS = ("gemini", "groq", "openrouter")
+DEFAULT_CASCADE_ORDER = ["gemini", "groq", "openrouter"]
+
+
+def _normalize_cascade_order(raw_order: list[str] | None) -> list[str]:
+    cleaned: list[str] = []
+    if raw_order:
+        for item in raw_order:
+            p = str(item).strip().lower()
+            if p in VALID_PROVIDERS and p not in cleaned:
+                cleaned.append(p)
+    for p in DEFAULT_CASCADE_ORDER:
+        if p not in cleaned:
+            cleaned.append(p)
+    return cleaned
+
+
 def get_effective_settings() -> dict[str, Any]:
-    """Devuelve las claves descifradas y modelos efectivos (prioridad: panel cifrado > env)."""
+    """Devuelve las claves descifradas, modelos efectivos y jerarquía de cascada."""
     store = _read_raw_store()
     enc_keys = store.get("encrypted_keys", {})
     models = store.get("models", {})
+    cascade = store.get("cascade", {})
 
     panel_gemini = _decrypt(enc_keys.get("gemini", ""))
     panel_groq = _decrypt(enc_keys.get("groq", ""))
@@ -98,6 +116,11 @@ def get_effective_settings() -> dict[str, Any]:
     env_gemini = os.getenv("GEMINI_API_KEY", "").strip()
     env_groq = os.getenv("GROQ_API_KEY", "").strip()
     env_openrouter = os.getenv("OPENROUTER_API_KEY", "").strip()
+
+    cascade_mode = cascade.get("mode", "cascade")
+    if cascade_mode not in ("cascade", "single"):
+        cascade_mode = "cascade"
+    cascade_order = _normalize_cascade_order(cascade.get("order"))
 
     return {
         "gemini_api_key": panel_gemini or env_gemini,
@@ -108,6 +131,8 @@ def get_effective_settings() -> dict[str, Any]:
         "groq_vision_model": models.get("groq_vision_model") or os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-maverick-17b-128e-instruct").strip(),
         "groq_model": models.get("groq_model") or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
         "openrouter_model": models.get("openrouter_model") or os.getenv("OPENROUTER_MODEL", "google/gemini-3.5-flash").strip(),
+        "cascade_mode": cascade_mode,
+        "cascade_order": cascade_order,
         "sources": {
             "gemini": "panel" if panel_gemini else ("env" if env_gemini else "none"),
             "groq": "panel" if panel_groq else ("env" if env_groq else "none"),
@@ -117,7 +142,7 @@ def get_effective_settings() -> dict[str, Any]:
 
 
 def get_public_settings_summary() -> dict[str, Any]:
-    """Devuelve el estado de las claves enmascaradas (nunca en claro) y los modelos configurados."""
+    """Devuelve el estado de las claves enmascaradas (nunca en claro), modelos y cascada."""
     eff = get_effective_settings()
     return {
         "keys": {
@@ -144,6 +169,10 @@ def get_public_settings_summary() -> dict[str, Any]:
             "groq_model": eff["groq_model"],
             "openrouter_model": eff["openrouter_model"],
         },
+        "cascade": {
+            "mode": eff["cascade_mode"],
+            "order": eff["cascade_order"],
+        },
     }
 
 
@@ -156,11 +185,14 @@ def save_encrypted_settings(
     clear_groq: bool = False,
     clear_openrouter: bool = False,
     models: dict[str, str] | None = None,
+    cascade_mode: str | None = None,
+    cascade_order: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Cifra las claves API nuevas con Fernet y guarda la configuración en disco."""
+    """Cifra las claves API nuevas con Fernet y guarda modelos y cascada en disco."""
     store = _read_raw_store()
     enc_keys: dict[str, str] = dict(store.get("encrypted_keys", {}))
     stored_models: dict[str, str] = dict(store.get("models", {}))
+    stored_cascade: dict[str, Any] = dict(store.get("cascade", {}))
 
     if clear_gemini:
         enc_keys.pop("gemini", None)
@@ -183,5 +215,14 @@ def save_encrypted_settings(
             if cleaned:
                 stored_models[k] = cleaned
 
-    _write_raw_store({"encrypted_keys": enc_keys, "models": stored_models})
+    if cascade_mode in ("cascade", "single"):
+        stored_cascade["mode"] = cascade_mode
+    if cascade_order is not None:
+        stored_cascade["order"] = _normalize_cascade_order(cascade_order)
+
+    _write_raw_store({
+        "encrypted_keys": enc_keys,
+        "models": stored_models,
+        "cascade": stored_cascade,
+    })
     return get_public_settings_summary()
