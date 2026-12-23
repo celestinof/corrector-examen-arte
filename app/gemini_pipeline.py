@@ -16,10 +16,13 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from app.knowledge_loader import (
+    IMAGE_EXTENSIONS,
+    ResourceDoc,
     extract_text_from_bytes,
-    format_exam_models_context,
-    format_materials_context,
-    format_rubrics_context,
+    get_filtered_exam_model_docs,
+    get_filtered_material_docs,
+    get_filtered_rubric_docs,
+    get_selected_docs_texts,
 )
 from app.rate_limiter import SlidingWindowRateLimiter
 from app.schemas import CorreccionExamen
@@ -235,22 +238,44 @@ def _ordered_providers(
     return ordered
 
 
+def _file_bytes_to_data_urls(file_bytes: bytes, filename: str, dpi: int = 160) -> list[str]:
+    """Convierte PDF o imagen (.jpg/.png/.webp) en data URLs para modelos de visión."""
+    ext = os.path.splitext(filename)[1].lower()
+    if ext in IMAGE_EXTENSIONS:
+        mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+        b64 = base64.b64encode(file_bytes).decode("ascii")
+        return [f"data:{mime};base64,{b64}"]
+    return _render_pdf_to_jpeg_data_urls(file_bytes, dpi=dpi)
+
+
+def _build_multimodal_part(
+    client: genai.Client, file_bytes: bytes, filename: str, uploaded_refs: list[Any]
+) -> types.Part | Any:
+    ext = os.path.splitext(filename)[1].lower()
+    if ext in IMAGE_EXTENSIONS:
+        mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+        return types.Part.from_bytes(data=file_bytes, mime_type=mime)
+    return _build_pdf_part(client, file_bytes, filename, uploaded_refs)
+
+
 async def _run_vision_openai_compat(
     *,
     api_key: str,
     base_url: str,
     model: str,
     examen_bytes: bytes,
+    filename: str = "documento.pdf",
+    prompt_text: str = PROMPT_OCR_VISION,
     extra_headers: dict[str, str] | None = None,
 ) -> str:
-    page_urls = await asyncio.to_thread(_render_pdf_to_jpeg_data_urls, examen_bytes)
+    page_urls = await asyncio.to_thread(_file_bytes_to_data_urls, examen_bytes, filename)
     chunks_text: list[str] = []
     for idx in range(0, len(page_urls), MAX_IMAGES_PER_VISION_CALL):
         batch_urls = page_urls[idx : idx + MAX_IMAGES_PER_VISION_CALL]
         content_parts: list[dict[str, Any]] = [
             {
                 "type": "text",
-                "text": f"{PROMPT_OCR_VISION}\n\n(Páginas {idx + 1} a {idx + len(batch_urls)} de {len(page_urls)})",
+                "text": f"{prompt_text}\n\n(Páginas {idx + 1} a {idx + len(batch_urls)} de {len(page_urls)})",
             }
         ]
         for url in batch_urls:
@@ -274,6 +299,8 @@ async def _run_ocr_with_fallback(
     gemini_client: genai.Client | None,
     examen_part: Any,
     examen_bytes: bytes,
+    filename: str = "documento.pdf",
+    prompt_text: str = PROMPT_OCR_VISION,
 ) -> tuple[str, str]:
     errors: list[str] = []
 
@@ -288,7 +315,7 @@ async def _run_ocr_with_fallback(
                         client=gemini_client,
                         rate_limiter=rate_limiter,
                         model=g_model,
-                        contents=[PROMPT_OCR_VISION, examen_part],
+                        contents=[prompt_text, examen_part],
                         config=types.GenerateContentConfig(temperature=0.1),
                     )
                     if text.strip():
@@ -304,6 +331,8 @@ async def _run_ocr_with_fallback(
                     base_url=GROQ_BASE_URL,
                     model=config.groq_vision_model,
                     examen_bytes=examen_bytes,
+                    filename=filename,
+                    prompt_text=prompt_text,
                 )
                 if combined:
                     return combined, f"groq:{config.groq_vision_model}"
@@ -318,6 +347,8 @@ async def _run_ocr_with_fallback(
                     base_url=OPENROUTER_BASE_URL,
                     model=config.openrouter_model,
                     examen_bytes=examen_bytes,
+                    filename=filename,
+                    prompt_text=prompt_text,
                     extra_headers={"X-Title": "Corrector PAU Historia da Arte"},
                 )
                 if combined:
@@ -499,12 +530,14 @@ async def analyze_uploaded_resource_with_ai(
     """Clasifica y opcionalmente estructura en Markdown un modelo de examen, rúbrica o materia."""
     extracted_text = extract_text_from_bytes(filename, file_bytes)
 
-    if len(extracted_text) < 80 and Path_is_pdf(filename):
+    if len(extracted_text) < 40 and (
+        filename.lower().endswith(".pdf") or os.path.splitext(filename)[1].lower() in IMAGE_EXTENSIONS
+    ):
         gemini_client = genai.Client(api_key=provider_config.gemini_api_key) if provider_config.gemini_api_key else None
         uploaded_refs: list[Any] = []
         try:
-            pdf_part = (
-                await asyncio.to_thread(_build_pdf_part, gemini_client, file_bytes, filename, uploaded_refs)
+            media_part = (
+                await asyncio.to_thread(_build_multimodal_part, gemini_client, file_bytes, filename, uploaded_refs)
                 if gemini_client is not None
                 else None
             )
@@ -512,8 +545,10 @@ async def analyze_uploaded_resource_with_ai(
                 config=provider_config,
                 rate_limiter=rate_limiter,
                 gemini_client=gemini_client,
-                examen_part=pdf_part,
+                examen_part=media_part,
                 examen_bytes=file_bytes,
+                filename=filename,
+                prompt_text="Transcribe fielmente todo el texto, tablas, criterios y puntuaciones de este documento o imagen.",
             )
         finally:
             if gemini_client is not None:
@@ -604,6 +639,56 @@ def Path_is_pdf(filename: str) -> bool:
     return filename.lower().endswith(".pdf")
 
 
+_RESOURCE_OCR_CACHE: dict[str, str] = {}
+
+
+async def _build_docs_context_with_ocr(
+    *,
+    header: str,
+    item_label: str,
+    docs: list[ResourceDoc],
+    config: ProviderConfig,
+    rate_limiter: SlidingWindowRateLimiter,
+    gemini_client: genai.Client | None,
+    uploaded_refs: list[Any],
+) -> str:
+    if not docs:
+        return ""
+    with_text, need_ocr = get_selected_docs_texts(docs)
+    blocks = [header]
+    for doc, content in with_text:
+        blocks.append(f"\n--- {item_label} [{doc.category}]: {doc.id} ---\n{content}")
+
+    for doc in need_ocr:
+        cache_key = f"{doc.id}:{doc.path.stat().st_mtime_ns}"
+        ocr_text = _RESOURCE_OCR_CACHE.get(cache_key)
+        if ocr_text is None:
+            try:
+                raw_bytes = doc.path.read_bytes()
+                part = (
+                    await asyncio.to_thread(_build_multimodal_part, gemini_client, raw_bytes, doc.name, uploaded_refs)
+                    if gemini_client is not None
+                    else None
+                )
+                ocr_text, _ = await _run_ocr_with_fallback(
+                    config=config,
+                    rate_limiter=rate_limiter,
+                    gemini_client=gemini_client,
+                    examen_part=part,
+                    examen_bytes=raw_bytes,
+                    filename=doc.name,
+                    prompt_text="Transcribe fielmente todo el texto, tablas, criterios y puntuaciones visibles en este documento o imagen.",
+                )
+                _RESOURCE_OCR_CACHE[cache_key] = ocr_text
+            except Exception as exc:
+                logger.warning("No se pudo leer con OCR el recurso %s: %s", doc.id, exc)
+                ocr_text = ""
+        if ocr_text:
+            blocks.append(f"\n--- {item_label} [{doc.category}]: {doc.id} ---\n{ocr_text}")
+
+    return "\n".join(blocks) if len(blocks) > 1 else ""
+
+
 async def run_correction_pipeline(
     *,
     provider_config: ProviderConfig,
@@ -660,9 +745,33 @@ async def run_correction_pipeline(
         # 2. Agente Analista Curricular (Texto)
         if on_stage:
             await on_stage("analysis")
-        exam_models_context, _ = format_exam_models_context(opts.exam_model_ids)
-        rubrics_context, _ = format_rubrics_context(opts.rubric_ids, disciplina_key)
-        materials_context, _ = format_materials_context(opts.material_ids, disciplina_key)
+        exam_models_context = await _build_docs_context_with_ocr(
+            header="=== ENUNCIADO DO EXAME MODELO A CORRIXIR ===",
+            item_label="Modelo de exame",
+            docs=get_filtered_exam_model_docs(opts.exam_model_ids),
+            config=provider_config,
+            rate_limiter=rate_limiter,
+            gemini_client=gemini_client,
+            uploaded_refs=uploaded_refs,
+        )
+        rubrics_context = await _build_docs_context_with_ocr(
+            header="=== RÚBRICA OFICIAL DE CORRECCIÓN ===",
+            item_label="Rúbrica",
+            docs=get_filtered_rubric_docs(opts.rubric_ids, disciplina_key),
+            config=provider_config,
+            rate_limiter=rate_limiter,
+            gemini_client=gemini_client,
+            uploaded_refs=uploaded_refs,
+        )
+        materials_context = await _build_docs_context_with_ocr(
+            header="=== MATERIA E SOLUCIÓNS MODELO DE REFERENCIA ===",
+            item_label="Materia",
+            docs=get_filtered_material_docs(opts.material_ids, disciplina_key),
+            config=provider_config,
+            rate_limiter=rate_limiter,
+            gemini_client=gemini_client,
+            uploaded_refs=uploaded_refs,
+        )
         prompt_analyst = PROMPT_ART_HISTORIAN.format(
             disciplina_guidance=disciplina_guidance,
             idioma_rule=idioma_rule_analyst,

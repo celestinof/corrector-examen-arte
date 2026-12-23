@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Panel de Control · Corrector PAU Historia da Arte</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <header class="topbar">
@@ -113,13 +113,13 @@
     <section class="card">
       <h2>3. Subir Modelos de Exámenes, Rúbricas o Materia con IA</h2>
       <p class="subtitle" style="margin-bottom:1rem;">
-        Sube archivos <code>.pdf</code>, <code>.docx</code>, <code>.md</code> o <code>.txt</code>. La IA los clasifica por tipo y disciplina (Pintura / Arquitectura / Escultura) y puede generar una versión estructurada <code>_ia.md</code>.
+        Sube archivos <code>.pdf</code>, <code>.docx</code>, <code>.md</code>, <code>.txt</code> o imágenes (<code>.jpg</code>, <code>.png</code>). La IA los clasifica por tipo y disciplina (Pintura / Arquitectura / Escultura) y puede generar una versión estructurada <code>_ia.md</code>.
       </p>
 
       <form id="resourceUploadForm" class="form-grid">
         <div class="field-group">
           <label for="resourceFilesInput">Archivos a subir</label>
-          <input type="file" id="resourceFilesInput" accept=".pdf,.docx,.md,.txt" multiple required />
+          <input type="file" id="resourceFilesInput" accept=".pdf,.docx,.md,.txt,.jpg,.jpeg,.png,.webp" multiple required />
         </div>
 
         <div class="two-cols">
@@ -158,6 +158,6 @@
     </section>
   </main>
 
-  <script src="/static/panel.js"></script>
+  <script src="/static/panel.js?v=3"></script>
 </body>
 </html>

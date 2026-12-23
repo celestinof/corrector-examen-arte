@@ -125,8 +125,8 @@ async def health(request: Request) -> dict[str, object]:
         return {"status": "ok", "auth_required": True, "authenticated": False}
 
     eff = get_effective_settings()
-    guides = load_solution_guides()
-    rubrics = load_rubric_templates()
+    guides = list_material_docs()
+    rubrics = list_rubric_docs()
     return {
         "status": "ok",
         "auth_required": auth_req,
@@ -142,8 +142,8 @@ async def health(request: Request) -> dict[str, object]:
         },
         "cascade_mode": eff["cascade_mode"],
         "cascade_order": eff["cascade_order"],
-        "solutions_loaded": [name for name, _ in guides],
-        "rubrics_loaded": [name for name, _ in rubrics],
+        "solutions_loaded": [doc.id for doc in guides],
+        "rubrics_loaded": [doc.id for doc in rubrics],
     }
 
 

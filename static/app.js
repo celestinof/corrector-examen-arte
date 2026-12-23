@@ -76,12 +76,11 @@ async function checkHealth() {
     const orderText = (data.cascade_order || ["gemini", "groq", "openrouter"]).join(" → ");
     const modeLabel = data.cascade_mode === "single" ? "Solo el 1º" : "En cascada";
     cascadeHint.textContent = `Jerarquía (${modeLabel}): ${orderText}`;
-
-    await Promise.all([loadResources(), loadSavedOpenRouterOption()]);
   } catch {
     healthBadge.textContent = "Sin conexión";
     healthBadge.className = "badge badge-err";
   }
+  await Promise.all([loadResources(), loadSavedOpenRouterOption()]);
 }
 
 async function loadSavedOpenRouterOption() {
@@ -111,13 +110,17 @@ async function loadResources() {
       window.location.href = "/login";
       return;
     }
-    if (!res.ok) return;
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
     availableResources = await res.json();
     renderExamModels();
     renderRubrics();
     renderMaterials();
-  } catch {
-    materialsChecklist.textContent = "Error al cargar los recursos.";
+  } catch (err) {
+    examModelHint.textContent = `Error cargando exámenes: ${err.message}`;
+    rubricHint.textContent = `Error cargando rúbricas: ${err.message}`;
+    materialsChecklist.textContent = `Error cargando material: ${err.message}`;
   }
 }
 

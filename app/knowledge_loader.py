@@ -15,7 +15,8 @@ MODELOS_DIR = BASE_DIR / "modelos_examen"
 LEGACY_PLANTILLA_DIR = BASE_DIR / "plantilla_correccion"
 LEGACY_SOLUCIONES_DIR = BASE_DIR / "soluciones"
 
-VALID_EXTENSIONS = {".md", ".txt", ".pdf", ".docx"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+VALID_EXTENSIONS = {".md", ".txt", ".pdf", ".docx"} | IMAGE_EXTENSIONS
 KNOWN_CATEGORIES = ("pintura", "arquitectura", "escultura")
 WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -86,24 +87,34 @@ def _read_docx_text(path: Path) -> str:
 
 def _read_resource_text(path: Path) -> str:
     ext = path.suffix.lower()
-    if ext == ".pdf":
-        doc = pymupdf.open(path)
-        try:
-            pages = [page.get_text("text").strip() for page in doc]
-        finally:
-            doc.close()
-        return "\n\n".join(p for p in pages if p).strip()
-    if ext == ".docx":
-        return _read_docx_text(path)
-
+    if ext in IMAGE_EXTENSIONS:
+        return ""
     try:
-        return path.read_text(encoding="utf-8").strip()
-    except UnicodeDecodeError:
-        return path.read_text(encoding="latin-1").strip()
+        if ext == ".pdf":
+            doc = pymupdf.open(path)
+            try:
+                pages = [page.get_text("text").strip() for page in doc]
+            finally:
+                doc.close()
+            return "\n\n".join(p for p in pages if p).strip()
+        if ext == ".docx":
+            return _read_docx_text(path)
+
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except UnicodeDecodeError:
+            return path.read_text(encoding="latin-1").strip()
+    except Exception:
+        return ""
 
 
-def _scan_directories(roots: list[tuple[str, Path]]) -> list[ResourceDoc]:
+def _scan_directories(
+    roots: list[tuple[str, Path]],
+    *,
+    allow_images: bool = True,
+) -> list[ResourceDoc]:
     items: list[ResourceDoc] = []
+    allowed = VALID_EXTENSIONS if allow_images else (VALID_EXTENSIONS - IMAGE_EXTENSIONS)
     for source_label, root in roots:
         if not root.exists():
             continue
@@ -111,7 +122,7 @@ def _scan_directories(roots: list[tuple[str, Path]]) -> list[ResourceDoc]:
             if not file_path.is_file():
                 continue
             ext = file_path.suffix.lower()
-            if ext not in VALID_EXTENSIONS:
+            if ext not in allowed:
                 continue
             rel = file_path.relative_to(root)
             rel_str = str(rel).replace("\\", "/")
@@ -131,7 +142,7 @@ def _scan_directories(roots: list[tuple[str, Path]]) -> list[ResourceDoc]:
 
 
 def list_rubric_docs() -> list[ResourceDoc]:
-    """Lista todas las rúbricas (.md, .txt, .pdf) en rubricas/ y plantilla_correccion/."""
+    """Lista todas las rúbricas (.md, .txt, .pdf, .docx, imágenes) en rubricas/ y plantilla_correccion/."""
     return _scan_directories([
         ("rubricas", RUBRICAS_DIR),
         ("plantilla_correccion", LEGACY_PLANTILLA_DIR),
@@ -139,11 +150,10 @@ def list_rubric_docs() -> list[ResourceDoc]:
 
 
 def list_material_docs() -> list[ResourceDoc]:
-    """Lista todos los documentos de materia (.md, .txt, .pdf, .docx) en materia/ y soluciones/."""
-    return _scan_directories([
-        ("materia", MATERIA_DIR),
-        ("soluciones", LEGACY_SOLUCIONES_DIR),
-    ])
+    """Lista todos los documentos de materia en materia/ (incluidas imágenes) y soluciones/ (solo texto/docs)."""
+    return _scan_directories([("materia", MATERIA_DIR)], allow_images=True) + _scan_directories(
+        [("soluciones", LEGACY_SOLUCIONES_DIR)], allow_images=False
+    )
 
 
 def list_exam_model_docs() -> list[ResourceDoc]:
@@ -156,52 +166,57 @@ def list_exam_model_docs() -> list[ResourceDoc]:
 def extract_text_from_bytes(filename: str, content: bytes) -> str:
     """Extrae texto legible de bytes (.pdf, .docx, .md, .txt)."""
     ext = Path(filename).suffix.lower()
-    if ext == ".pdf":
-        doc = pymupdf.open(stream=content, filetype="pdf")
-        try:
-            pages = [page.get_text("text").strip() for page in doc]
-        finally:
-            doc.close()
-        return "\n\n".join(p for p in pages if p).strip()
-    if ext == ".docx":
-        import io
-        with zipfile.ZipFile(io.BytesIO(content)) as zf:
-            xml_bytes = zf.read("word/document.xml")
-        root = ET.fromstring(xml_bytes)
-        body = root.find(f"{WORD_NS}body")
-        if body is None:
-            return ""
-        blocks: list[str] = []
-        for child in body:
-            if child.tag == f"{WORD_NS}p":
-                t = "".join(el.text or "" for el in child.findall(f".//{WORD_NS}t")).strip()
-                if t:
-                    blocks.append(t)
-            elif child.tag == f"{WORD_NS}tbl":
-                rows: list[list[str]] = []
-                for tr in child.findall(f"{WORD_NS}tr"):
-                    cells = [
-                        " ".join(
-                            "".join(el.text or "" for el in p.findall(f".//{WORD_NS}t")).strip()
-                            for p in tc.findall(f".//{WORD_NS}p")
-                        ).strip().replace("|", "\\|")
-                        for tc in tr.findall(f"{WORD_NS}tc")
-                    ]
-                    if any(cells):
-                        rows.append(cells)
-                if rows:
-                    col_count = max(len(r) for r in rows)
-                    for idx, r in enumerate(rows):
-                        padded = r + [""] * (col_count - len(r))
-                        blocks.append("| " + " | ".join(padded) + " |")
-                        if idx == 0:
-                            blocks.append("| " + " | ".join(["---"] * col_count) + " |")
-        return "\n".join(blocks).strip()
-
+    if ext in IMAGE_EXTENSIONS:
+        return ""
     try:
-        return content.decode("utf-8").strip()
-    except UnicodeDecodeError:
-        return content.decode("latin-1").strip()
+        if ext == ".pdf":
+            doc = pymupdf.open(stream=content, filetype="pdf")
+            try:
+                pages = [page.get_text("text").strip() for page in doc]
+            finally:
+                doc.close()
+            return "\n\n".join(p for p in pages if p).strip()
+        if ext == ".docx":
+            import io
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                xml_bytes = zf.read("word/document.xml")
+            root = ET.fromstring(xml_bytes)
+            body = root.find(f"{WORD_NS}body")
+            if body is None:
+                return ""
+            blocks: list[str] = []
+            for child in body:
+                if child.tag == f"{WORD_NS}p":
+                    t = "".join(el.text or "" for el in child.findall(f".//{WORD_NS}t")).strip()
+                    if t:
+                        blocks.append(t)
+                elif child.tag == f"{WORD_NS}tbl":
+                    rows: list[list[str]] = []
+                    for tr in child.findall(f"{WORD_NS}tr"):
+                        cells = [
+                            " ".join(
+                                "".join(el.text or "" for el in p.findall(f".//{WORD_NS}t")).strip()
+                                for p in tc.findall(f".//{WORD_NS}p")
+                            ).strip().replace("|", "\\|")
+                            for tc in tr.findall(f"{WORD_NS}tc")
+                        ]
+                        if any(cells):
+                            rows.append(cells)
+                    if rows:
+                        col_count = max(len(r) for r in rows)
+                        for idx, r in enumerate(rows):
+                            padded = r + [""] * (col_count - len(r))
+                            blocks.append("| " + " | ".join(padded) + " |")
+                            if idx == 0:
+                                blocks.append("| " + " | ".join(["---"] * col_count) + " |")
+            return "\n".join(blocks).strip()
+
+        try:
+            return content.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            return content.decode("latin-1").strip()
+    except Exception:
+        return ""
 
 
 def save_uploaded_resource(
@@ -280,12 +295,50 @@ def _filter_docs(
     return docs
 
 
+def get_selected_docs_texts(
+    docs: list[ResourceDoc],
+) -> tuple[list[tuple[ResourceDoc, str]], list[ResourceDoc]]:
+    """Separa los docs con texto extraíble de los que requieren OCR/Visión (imágenes o PDFs escaneados)."""
+    with_text: list[tuple[ResourceDoc, str]] = []
+    need_ocr: list[ResourceDoc] = []
+    for doc in docs:
+        content = _read_resource_text(doc.path)
+        if len(content) >= 30:
+            with_text.append((doc, content))
+        else:
+            need_ocr.append(doc)
+    return with_text, need_ocr
+
+
+def get_filtered_rubric_docs(
+    selected_ids: list[str] | None = None,
+    disciplina: str | None = None,
+) -> list[ResourceDoc]:
+    return _filter_docs(list_rubric_docs(), selected_ids, disciplina)
+
+
+def get_filtered_material_docs(
+    selected_ids: list[str] | None = None,
+    disciplina: str | None = None,
+) -> list[ResourceDoc]:
+    return _filter_docs(list_material_docs(), selected_ids, disciplina)
+
+
+def get_filtered_exam_model_docs(
+    selected_ids: list[str] | None = None,
+) -> list[ResourceDoc]:
+    if not selected_ids:
+        return []
+    id_set = set(selected_ids)
+    return [d for d in list_exam_model_docs() if d.id in id_set]
+
+
 def format_rubrics_context(
     selected_ids: list[str] | None = None,
     disciplina: str | None = None,
 ) -> tuple[str, list[str]]:
     """Formatea las rúbricas seleccionadas y devuelve (texto_contexto, ids_usados)."""
-    docs = _filter_docs(list_rubric_docs(), selected_ids, disciplina)
+    docs = get_filtered_rubric_docs(selected_ids, disciplina)
     blocks = ["=== RÚBRICA OFICIAL DE CORRECCIÓN ==="]
     used_ids: list[str] = []
     for doc in docs:
