@@ -43,7 +43,8 @@ Analiza todas las páginas del PDF manuscrito del alumno y realiza una transcrip
 4. Si hay palabras o fragmentos imposibles de leer, indícalo con la etiqueta exacta `[ILEGIBLE]`.
 5. Señala entre corchetes si hay tachones relevantes (`[TACHADO: ...]`) o anotaciones al margen (`[MARGEN: ...]`).
 6. Si es visible un nombre, DNI o código de alumno en la cabecera, inclúyelo al principio; si no, indica `No visible`.
-7. Indica claramente el idioma principal detectado (`gl` o `es`) y señala si el alumno mezcla gallego y castellano en sus respuestas."""
+7. Indica claramente el idioma principal detectado (`gl` o `es`) y señala si el alumno mezcla gallego y castellano en sus respuestas.
+8. **REGLA IMPERATIVA (enunciados):** Si el PDF incluye hojas impresas de enunciados con anotaciones manuscritas, esquemas o tachones escritos encima del enunciado, **ignóralos por completo**; no los transcribas como respuesta del alumno (transcribe únicamente las respuestas redactadas por el alumno)."""
 
 DISCIPLINA_GUIDANCE = {
     "pintura": "Enfoque específico de **Pintura**: analiza con rigor a composición, perspectiva, tratamento da luz e da cor, pincelada/técnica, soporte, iconografía e simbolismo.",
@@ -67,6 +68,7 @@ A túa tarefa é elaborar un informe técnico rigoroso contrastando a transcrici
 - Avalía cada exercicio ou pregunta respondida (identificación, contexto, tratamento formal/estilístico ou contido técnico, interpretación e expresión escrita/morfosintaxe).
 - Valora o uso adecuado do vocabulario específico da materia.
 - Detecta anacronismos, erros conceptuais graves ou divagacións fóra de tema.
+- **REGLA IMPERATIVA (anotacións nos enunciados):** As anotacións, esquemas ou apuntamentos escritos nas follas dos enunciados **non contan para nada (nin positivo nin negativo)**; simplemente ignóranse por completo.
 {idioma_rule}
 {ortografia_rule}
 - Regra anti-alucinacións: se un dato esixido na rúbrica NON aparece na transcrición do alumno, indícao explicitamente como omitido."""
@@ -84,6 +86,7 @@ A túa tarefa é emitir a cualificación oficial e o feedback en formato JSON es
 - Asigna `puntuacion_obtenida` e `puntuacion_maxima` por cada exercicio/pregunta en `desglose_preguntas` de forma totalmente coherente con `hoja_rubrica`.
 - Calcula `sumatorio_bruto` como a suma exacta de `puntuacion_obtenida` en `hoja_rubrica`.
 - Se un dato esixido pola rúbrica non está presente na transcrición do alumno, puntúa ese subapartado con `0`.
+- **REGLA IMPERATIVA (anotacións nos enunciados):** Calquera anotación nas follas dos enunciados **non conta para nada (nin positivo nin negativo)**; ignóraa completamente ao cualificar.
 {idioma_rule}
 - **Informe detallado de erros e ortografía:**
   - En cada pregunta, lista en `errores_u_omisiones` todos os **erros de contido** (datos incorrectos, anacronismos, conceptos mal explicados ou omisións respecto á rúbrica).

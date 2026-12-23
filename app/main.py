@@ -37,6 +37,7 @@ from app.knowledge_loader import (
     load_solution_guides,
     save_uploaded_resource,
 )
+from app.pdf_splitter import split_pdf_auto_with_ai, split_pdf_fixed_pages
 
 load_dotenv()
 
@@ -355,6 +356,8 @@ async def create_batch(
     material_ids: str = Form(""),
     penalizar_ortografia: bool = Form(True),
     prohibir_mezcla_idiomas: bool = Form(True),
+    split_mode: str = Form("none"),  # none | auto | fixed
+    pages_per_student: int = Form(2),
     _user: str = Depends(require_auth),
 ) -> dict[str, object]:
     provider_config = _build_provider_config(model, preferred_provider, api_key)
@@ -402,10 +405,23 @@ async def create_batch(
     criterios_filename = ", ".join(r.name for r in active_rubrics)
 
     examenes_data: list[tuple[str, bytes]] = []
+    mode_clean = (split_mode or "none").strip().lower()
     for exam_file in examenes_pdf:
         exam_bytes = await exam_file.read()
         _validate_pdf_upload(exam_file, exam_bytes)
-        examenes_data.append((exam_file.filename or "examen.pdf", exam_bytes))
+        fname = exam_file.filename or "examen.pdf"
+        if mode_clean == "fixed":
+            examenes_data.extend(split_pdf_fixed_pages(fname, exam_bytes, pages_per_student))
+        elif mode_clean == "auto":
+            split_items = await split_pdf_auto_with_ai(
+                filename=fname,
+                pdf_bytes=exam_bytes,
+                provider_config=provider_config,
+                rate_limiter=batch_manager.rate_limiter,
+            )
+            examenes_data.extend(split_items)
+        else:
+            examenes_data.append((fname, exam_bytes))
 
     selected_model = model.strip() or (
         provider_config.openrouter_model

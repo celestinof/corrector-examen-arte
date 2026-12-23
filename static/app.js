@@ -18,6 +18,9 @@ const clearMatBtn = document.getElementById("clearMatBtn");
 
 const examenesInput = document.getElementById("examenesInput");
 const selectedFilesList = document.getElementById("selectedFilesList");
+const splitModeSelect = document.getElementById("splitModeSelect");
+const pagesPerStudentWrap = document.getElementById("pagesPerStudentWrap");
+const pagesPerStudentInput = document.getElementById("pagesPerStudentInput");
 const penalizarOrtografiaChk = document.getElementById("penalizarOrtografiaChk");
 const prohibirMezclaChk = document.getElementById("prohibirMezclaChk");
 const modelSelect = document.getElementById("modelSelect");
@@ -225,6 +228,14 @@ clearMatBtn.addEventListener("click", () => {
     });
 });
 
+splitModeSelect.addEventListener("change", () => {
+  if (splitModeSelect.value === "fixed") {
+    pagesPerStudentWrap.classList.remove("hidden");
+  } else {
+    pagesPerStudentWrap.classList.add("hidden");
+  }
+});
+
 examenesInput.addEventListener("change", () => {
   selectedFilesList.innerHTML = "";
   const files = Array.from(examenesInput.files || []);
@@ -272,9 +283,11 @@ batchForm.addEventListener("submit", async (e) => {
   formData.append("material_ids", JSON.stringify(selectedMaterials));
   formData.append("penalizar_ortografia", penalizarOrtografiaChk.checked ? "true" : "false");
   formData.append("prohibir_mezcla_idiomas", prohibirMezclaChk.checked ? "true" : "false");
+  formData.append("split_mode", splitModeSelect.value);
+  formData.append("pages_per_student", pagesPerStudentInput.value || "2");
 
   submitBtn.disabled = true;
-  submitBtn.textContent = "Enviando lote...";
+  submitBtn.textContent = splitModeSelect.value === "auto" ? "Detectando alumnos y enviando..." : "Enviando lote...";
 
   try {
     const res = await fetch("/api/batches", {
