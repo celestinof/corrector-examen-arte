@@ -38,7 +38,6 @@ from app.knowledge_loader import (
     load_solution_guides,
     save_uploaded_resource,
 )
-from app.pdf_splitter import split_pdf_auto_with_ai, split_pdf_fixed_pages
 
 load_dotenv()
 
@@ -417,19 +416,7 @@ async def create_batch(
     for exam_file in examenes_pdf:
         exam_bytes = await exam_file.read()
         _validate_pdf_upload(exam_file, exam_bytes)
-        fname = exam_file.filename or "examen.pdf"
-        if mode_clean == "fixed":
-            examenes_data.extend(split_pdf_fixed_pages(fname, exam_bytes, pages_per_student))
-        elif mode_clean == "auto":
-            split_items = await split_pdf_auto_with_ai(
-                filename=fname,
-                pdf_bytes=exam_bytes,
-                provider_config=provider_config,
-                rate_limiter=batch_manager.rate_limiter,
-            )
-            examenes_data.extend(split_items)
-        else:
-            examenes_data.append((fname, exam_bytes))
+        examenes_data.append((exam_file.filename or "examen.pdf", exam_bytes))
 
     selected_model = model.strip() or (
         provider_config.openrouter_model
@@ -456,6 +443,8 @@ async def create_batch(
         model=selected_model,
         provider_config=provider_config,
         correction_options=correction_options,
+        split_mode=mode_clean,
+        pages_per_student=pages_per_student,
     )
     return batch.to_dict()
 

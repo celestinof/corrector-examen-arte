@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +186,7 @@ async def split_pdf_auto_with_ai(
     pdf_bytes: bytes,
     provider_config: ProviderConfig,
     rate_limiter: SlidingWindowRateLimiter,
+    on_progress: Callable[[int, int, str], Awaitable[None]] | None = None,
 ) -> list[tuple[str, bytes]]:
     """Detecta con IA dónde empieza cada alumno en un PDF conjunto y lo divide en PDFs individuales."""
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
@@ -194,6 +196,9 @@ async def split_pdf_auto_with_ai(
     if total_pages <= 1:
         return [(filename, pdf_bytes)]
 
+    if on_progress:
+        await on_progress(0, total_pages, f"Renderizando {total_pages} páginas de {filename}...")
+
     thumb_urls = await asyncio.to_thread(_render_thumbnails_data_urls, pdf_bytes)
     gemini_client = genai.Client(api_key=provider_config.gemini_api_key) if provider_config.gemini_api_key else None
 
@@ -201,6 +206,12 @@ async def split_pdf_auto_with_ai(
     for idx in range(0, total_pages, MAX_IMAGES_PER_VISION_CALL):
         chunk_urls = thumb_urls[idx : idx + MAX_IMAGES_PER_VISION_CALL]
         page_nums = list(range(idx + 1, idx + 1 + len(chunk_urls)))
+        if on_progress:
+            await on_progress(
+                idx,
+                total_pages,
+                f"Detectando inicio de exámenes (páginas {page_nums[0]}–{page_nums[-1]} de {total_pages})...",
+            )
         detected = await _detect_boundaries_chunk(
             config=provider_config,
             rate_limiter=rate_limiter,
@@ -211,6 +222,12 @@ async def split_pdf_auto_with_ai(
         for item in detected:
             if 1 <= item.page <= total_pages:
                 boundaries_by_page[item.page] = item
+        if on_progress:
+            await on_progress(
+                page_nums[-1],
+                total_pages,
+                f"Analizadas {page_nums[-1]} de {total_pages} páginas...",
+            )
 
     starts: list[tuple[int, str]] = []
     for p in range(1, total_pages + 1):

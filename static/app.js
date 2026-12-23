@@ -314,7 +314,13 @@ batchForm.addEventListener("submit", async (e) => {
       window.location.href = "/login";
       return;
     }
-    const data = await res.json();
+    const rawText = await res.text();
+    let data = {};
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      throw new Error(`El servidor devolvió una respuesta no válida (HTTP ${res.status}).`);
+    }
     if (!res.ok) {
       throw new Error(data.detail || "No se pudo crear el lote.");
     }
@@ -347,7 +353,7 @@ function startPolling() {
       const data = await res.json();
       latestBatchData = data;
       renderBatch(data);
-      if (data.status === "completed" || data.status === "cancelled") {
+      if (data.status === "completed" || data.status === "cancelled" || data.status === "error") {
         clearInterval(pollTimer);
         pollTimer = null;
       }
@@ -377,13 +383,39 @@ function renderBatch(batch) {
   const { summary } = batch;
   const cancelledCnt = summary.cancelled || 0;
   const finished = summary.completed + summary.errors + cancelledCnt;
-  const pct = summary.total > 0 ? Math.round((finished / summary.total) * 100) : 0;
+
+  let pct = 0;
+  let statusLine = "";
+
+  if (batch.status === "splitting") {
+    const totalP = batch.split_total_pages || 0;
+    const doneP = batch.split_done_pages || 0;
+    pct = totalP > 0 ? Math.max(5, Math.round((doneP / totalP) * 100)) : 10;
+    statusLine = batch.split_message || "Separando exámenes en PDF conjunto...";
+  } else if (batch.status === "error" && summary.total === 0) {
+    pct = 0;
+    statusLine = batch.split_message || batch.split_error || "Error al procesar el lote.";
+  } else {
+    const stageWeights = { ocr: 0.25, analysis: 0.55, grading: 0.85 };
+    let weightedSum = 0;
+    for (const item of batch.items || []) {
+      if (item.status === "completed" || item.status === "error" || item.status === "cancelled") {
+        weightedSum += 1.0;
+      } else if (item.status === "processing") {
+        weightedSum += stageWeights[item.stage] || 0.1;
+      }
+    }
+    pct = summary.total > 0 ? Math.round((weightedSum / summary.total) * 100) : 0;
+    const activeItem = (batch.items || []).find((i) => i.status === "processing");
+    const activeMsg = activeItem ? ` · Actual: ${activeItem.filename} (${STAGE_LABELS[activeItem.stage] || activeItem.stage})` : "";
+    statusLine = `${pct}% · ${finished} / ${summary.total} alumnos (${summary.completed} completados, ${summary.errors} errores${cancelledCnt ? `, ${cancelledCnt} detidos` : ""})${activeMsg}`;
+  }
 
   batchMeta.textContent = `Lote ${batch.batch_id} · Examen: ${batch.exam_model_names || "-"} · Rúbrica: ${batch.criterios_filename} · Modelo: ${batch.model}`;
   progressFill.style.width = `${pct}%`;
-  progressText.textContent = `${finished} / ${summary.total} procesados (${summary.completed} completados, ${summary.errors} errores${cancelledCnt ? `, ${cancelledCnt} detidos` : ""})`;
+  progressText.textContent = statusLine;
 
-  const isRunning = batch.status === "pending" || batch.status === "processing";
+  const isRunning = batch.status === "splitting" || batch.status === "pending" || batch.status === "processing";
   if (isRunning) {
     cancelBatchBtn.classList.remove("hidden");
     cancelBatchBtn.disabled = false;
@@ -394,6 +426,15 @@ function renderBatch(batch) {
   const hasCompleted = summary.completed > 0;
   exportJsonBtn.disabled = !hasCompleted;
   exportCsvBtn.disabled = !hasCompleted;
+
+  if (batch.split_error && summary.total === 0) {
+    resultsContainer.innerHTML = `<div class="alert alert-error">${escapeHtml(batch.split_error)}</div>`;
+    return;
+  }
+  if (batch.splitting) {
+    resultsContainer.innerHTML = `<div class="alert alert-info">${escapeHtml(batch.split_message || "Analizando páginas del PDF conjunto...")}</div>`;
+    return;
+  }
 
   resultsContainer.innerHTML = batch.items.map(renderExamItem).join("");
 }

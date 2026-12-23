@@ -6,6 +6,7 @@ from typing import Any
 
 from app.gemini_pipeline import CorrectionOptions, ProviderConfig, run_correction_pipeline
 from app.history_store import append_history_record
+from app.pdf_splitter import split_pdf_auto_with_ai, split_pdf_fixed_pages
 from app.rate_limiter import SlidingWindowRateLimiter
 from app.schemas import CorreccionExamen
 
@@ -58,6 +59,11 @@ class BatchJob:
     correction_options: CorrectionOptions = field(default_factory=CorrectionOptions)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     cancelled: bool = False
+    splitting: bool = False
+    split_done_pages: int = 0
+    split_total_pages: int = 0
+    split_message: str = ""
+    split_error: str | None = None
     items: list[ExamJobItem] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -68,8 +74,12 @@ class BatchJob:
         processing = sum(1 for item in self.items if item.status == "processing")
         pending = sum(1 for item in self.items if item.status == "pending")
 
-        if self.cancelled and processing == 0:
+        if self.cancelled and processing == 0 and not self.splitting:
             batch_status = "cancelled"
+        elif self.splitting:
+            batch_status = "splitting"
+        elif self.split_error and total == 0:
+            batch_status = "error"
         elif total > 0 and (completed + errors + cancelled_cnt) == total:
             batch_status = "completed"
         elif processing > 0 or completed > 0 or errors > 0:
@@ -85,6 +95,11 @@ class BatchJob:
             "created_at": self.created_at,
             "status": batch_status,
             "cancelled": self.cancelled,
+            "splitting": self.splitting,
+            "split_done_pages": self.split_done_pages,
+            "split_total_pages": self.split_total_pages,
+            "split_message": self.split_message,
+            "split_error": self.split_error,
             "summary": {
                 "total": total,
                 "pending": pending,
@@ -107,12 +122,16 @@ class BatchQueueManager:
         self._worker_task: asyncio.Task[None] | None = None
         self._active_batch_id: str | None = None
         self._active_item_task: asyncio.Task[tuple[CorreccionExamen, dict[str, str]]] | None = None
+        self._split_tasks: dict[str, asyncio.Task[None]] = {}
 
     def start(self) -> None:
         if self._worker_task is None or self._worker_task.done():
             self._worker_task = asyncio.create_task(self._worker_loop())
 
     async def stop(self) -> None:
+        for t in self._split_tasks.values():
+            if not t.done():
+                t.cancel()
         if self._active_item_task and not self._active_item_task.done():
             self._active_item_task.cancel()
         if self._worker_task and not self._worker_task.done():
@@ -131,8 +150,31 @@ class BatchQueueManager:
         model: str,
         provider_config: ProviderConfig,
         correction_options: CorrectionOptions | None = None,
+        split_mode: str = "none",
+        pages_per_student: int = 2,
     ) -> BatchJob:
         batch_id = uuid.uuid4().hex[:12]
+        mode_clean = (split_mode or "none").strip().lower()
+
+        if mode_clean in ("fixed", "auto"):
+            batch = BatchJob(
+                batch_id=batch_id,
+                criterios_filename=criterios_filename,
+                exam_model_names=exam_model_names,
+                model=model,
+                provider_config=provider_config,
+                correction_options=correction_options or CorrectionOptions(),
+                splitting=True,
+                split_message="Iniciando separación de alumnos en PDF conjunto...",
+                items=[],
+            )
+            self._batches[batch_id] = batch
+            task = asyncio.create_task(
+                self._split_and_enqueue(batch, examenes, mode_clean, pages_per_student)
+            )
+            self._split_tasks[batch_id] = task
+            return batch
+
         items = [
             ExamJobItem(
                 item_id=uuid.uuid4().hex[:10],
@@ -155,6 +197,58 @@ class BatchQueueManager:
             self._queue.put_nowait((batch_id, item.item_id))
         return batch
 
+    async def _split_and_enqueue(
+        self,
+        batch: BatchJob,
+        raw_pdfs: list[tuple[str, bytes]],
+        split_mode: str,
+        pages_per_student: int,
+    ) -> None:
+        try:
+            all_split_items: list[tuple[str, bytes]] = []
+            for fname, pdf_bytes in raw_pdfs:
+                if batch.cancelled:
+                    break
+                if split_mode == "fixed":
+                    batch.split_message = f"Dividiendo {fname} cada {pages_per_student} páginas..."
+                    chunks = await asyncio.to_thread(
+                        split_pdf_fixed_pages, fname, pdf_bytes, pages_per_student
+                    )
+                    all_split_items.extend(chunks)
+                else:
+                    async def on_prog(done: int, total: int, msg: str) -> None:
+                        batch.split_done_pages = done
+                        batch.split_total_pages = total
+                        batch.split_message = msg
+
+                    chunks = await split_pdf_auto_with_ai(
+                        filename=fname,
+                        pdf_bytes=pdf_bytes,
+                        provider_config=batch.provider_config,
+                        rate_limiter=self.rate_limiter,
+                        on_progress=on_prog,
+                    )
+                    all_split_items.extend(chunks)
+
+            if not batch.cancelled:
+                for out_name, out_bytes in all_split_items:
+                    item = ExamJobItem(
+                        item_id=uuid.uuid4().hex[:10],
+                        filename=out_name,
+                        pdf_bytes=out_bytes,
+                    )
+                    batch.items.append(item)
+                    self._queue.put_nowait((batch.batch_id, item.item_id))
+                batch.split_message = f"Detectados {len(all_split_items)} exámenes. Corrigiendo..."
+        except asyncio.CancelledError:
+            batch.split_message = "División detenida por el usuario."
+        except Exception as exc:
+            batch.split_error = str(exc)
+            batch.split_message = f"Error al dividir el PDF: {exc}"
+        finally:
+            batch.splitting = False
+            self._split_tasks.pop(batch.batch_id, None)
+
     def get_batch(self, batch_id: str) -> BatchJob | None:
         return self._batches.get(batch_id)
 
@@ -163,6 +257,9 @@ class BatchQueueManager:
         if not batch:
             return None
         batch.cancelled = True
+        split_task = self._split_tasks.get(batch_id)
+        if split_task and not split_task.done():
+            split_task.cancel()
         for item in batch.items:
             if item.status == "pending":
                 item.status = "cancelled"
