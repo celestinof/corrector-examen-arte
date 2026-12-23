@@ -34,6 +34,7 @@ const batchMeta = document.getElementById("batchMeta");
 const progressFill = document.getElementById("progressFill");
 const progressText = document.getElementById("progressText");
 const resultsContainer = document.getElementById("resultsContainer");
+const cancelBatchBtn = document.getElementById("cancelBatchBtn");
 const exportJsonBtn = document.getElementById("exportJsonBtn");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
 
@@ -49,6 +50,7 @@ const STAGE_LABELS = {
   grading: "3/3 Avaliación e Nota",
   done: "Completado",
   error: "Erro",
+  cancelled: "Detido",
 };
 
 function escapeHtml(text) {
@@ -190,18 +192,32 @@ function renderMaterials() {
     return;
   }
 
+  // Si existe un *_ia.md para un archivo original, desmarcar el original para no duplicar contexto
+  const allMaterialIds = new Set((availableResources.materials || []).map((m) => m.id));
+  const hasIaCounterpart = (m) => {
+    if (m.name.endsWith("_ia.md")) return false;
+    const dotIdx = m.name.lastIndexOf(".");
+    if (dotIdx === -1) return false;
+    const stem = m.name.slice(0, dotIdx);
+    const candidateId = `${m.source_dir}/${stem}_ia.md`;
+    return allMaterialIds.has(candidateId);
+  };
+
   materialsChecklist.innerHTML = visible
-    .map(
-      (m) => `
+    .map((m) => {
+      const checked = !hasIaCounterpart(m);
+      const iaTag = m.name.endsWith("_ia.md") ? `<span class="badge badge-ok" style="padding:0.05rem 0.35rem;font-size:0.68rem;">IA</span>` : "";
+      return `
       <label class="checkbox-label">
-        <input type="checkbox" name="material_item" value="${escapeHtml(m.id)}" checked />
+        <input type="checkbox" name="material_item" value="${escapeHtml(m.id)}" ${checked ? "checked" : ""} />
         <span class="cat-tag">${escapeHtml(m.category)}</span>
+        ${iaTag}
         <span>${escapeHtml(m.name)}</span>
       </label>
-    `
-    )
+    `;
+    })
     .join("");
-  materialCountHint.textContent = `${visible.length} materiales seleccionados por defecto (desmarca los que no entren en este examen).`;
+  materialCountHint.textContent = `${visible.length} materiales mostrados (se priorizan los _ia.md para evitar duplicados).`;
 }
 
 examSearchInput.addEventListener("input", renderExamModels);
@@ -331,24 +347,49 @@ function startPolling() {
       const data = await res.json();
       latestBatchData = data;
       renderBatch(data);
-      if (data.status === "completed") {
+      if (data.status === "completed" || data.status === "cancelled") {
         clearInterval(pollTimer);
         pollTimer = null;
       }
     } catch {
       // reintentar
     }
-  }, 2000);
+  }, 1500);
 }
+
+cancelBatchBtn.addEventListener("click", async () => {
+  if (!activeBatchId) return;
+  cancelBatchBtn.disabled = true;
+  cancelBatchBtn.textContent = "Deteniendo...";
+  try {
+    const res = await fetch(`/api/batches/${activeBatchId}/cancel`, { method: "POST" });
+    if (res.ok) {
+      const data = await res.json();
+      latestBatchData = data;
+      renderBatch(data);
+    }
+  } finally {
+    cancelBatchBtn.textContent = "Parar proceso";
+  }
+});
 
 function renderBatch(batch) {
   const { summary } = batch;
-  const finished = summary.completed + summary.errors;
+  const cancelledCnt = summary.cancelled || 0;
+  const finished = summary.completed + summary.errors + cancelledCnt;
   const pct = summary.total > 0 ? Math.round((finished / summary.total) * 100) : 0;
 
   batchMeta.textContent = `Lote ${batch.batch_id} · Examen: ${batch.exam_model_names || "-"} · Rúbrica: ${batch.criterios_filename} · Modelo: ${batch.model}`;
   progressFill.style.width = `${pct}%`;
-  progressText.textContent = `${finished} / ${summary.total} procesados (${summary.completed} completados, ${summary.errors} errores)`;
+  progressText.textContent = `${finished} / ${summary.total} procesados (${summary.completed} completados, ${summary.errors} errores${cancelledCnt ? `, ${cancelledCnt} detidos` : ""})`;
+
+  const isRunning = batch.status === "pending" || batch.status === "processing";
+  if (isRunning) {
+    cancelBatchBtn.classList.remove("hidden");
+    cancelBatchBtn.disabled = false;
+  } else {
+    cancelBatchBtn.classList.add("hidden");
+  }
 
   const hasCompleted = summary.completed > 0;
   exportJsonBtn.disabled = !hasCompleted;
@@ -363,6 +404,11 @@ function renderExamItem(item) {
   if (item.status === "processing") badgeClass = "badge-info";
   if (item.status === "completed") badgeClass = "badge-ok";
   if (item.status === "error") badgeClass = "badge-err";
+  if (item.status === "cancelled") badgeClass = "badge-warn";
+
+  const logsHtml = Array.isArray(item.logs) && item.logs.length
+    ? `<div class="live-log-box">${item.logs.map((l) => `<div>${escapeHtml(l)}</div>`).join("")}</div>`
+    : "";
 
   if (item.status === "error") {
     return `
@@ -374,6 +420,7 @@ function renderExamItem(item) {
         <div class="alert alert-error" style="margin-top:0.75rem;">
           ${escapeHtml(item.error || "Error desconocido durante la corrección.")}
         </div>
+        ${logsHtml}
       </article>
     `;
   }
@@ -385,6 +432,8 @@ function renderExamItem(item) {
           <span class="exam-title">${escapeHtml(item.filename)}</span>
           <span class="badge ${badgeClass}">${escapeHtml(stageText)}</span>
         </div>
+        <div class="hint" style="margin-top:0.4rem;">${escapeHtml(item.status_message || "Esperando...")}</div>
+        ${logsHtml}
       </article>
     `;
   }

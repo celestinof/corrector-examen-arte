@@ -123,6 +123,7 @@ class ProviderConfig:
 
 
 StageCallback = Callable[[str], Awaitable[None]]
+LogCallback = Callable[[str], Awaitable[None]]
 
 
 def _build_pdf_part(
@@ -700,12 +701,17 @@ async def run_correction_pipeline(
     examen_filename: str,
     rate_limiter: SlidingWindowRateLimiter,
     on_stage: StageCallback | None = None,
+    on_log: LogCallback | None = None,
 ) -> tuple[CorreccionExamen, dict[str, str]]:
     """Ejecuta el pipeline secuencial de 3 agentes con fallback automático entre proveedores."""
     opts = correction_options or CorrectionOptions()
     gemini_client = genai.Client(api_key=provider_config.gemini_api_key) if provider_config.gemini_api_key else None
     uploaded_refs: list[Any] = []
     providers_used: dict[str, str] = {}
+
+    async def _log(msg: str) -> None:
+        if on_log:
+            await on_log(msg)
 
     disciplina_key = (opts.disciplina or "todas").lower()
     disciplina_guidance = DISCIPLINA_GUIDANCE.get(disciplina_key, DISCIPLINA_GUIDANCE["todas"])
@@ -736,6 +742,7 @@ async def run_correction_pipeline(
         # 1. Agente Extractor y Transcriptor (Visión)
         if on_stage:
             await on_stage("ocr")
+        await _log(f"Iniciando lectura manuscrita (OCR) de {examen_filename}...")
         transcripcion, ocr_provider = await _run_ocr_with_fallback(
             config=provider_config,
             rate_limiter=rate_limiter,
@@ -744,10 +751,12 @@ async def run_correction_pipeline(
             examen_bytes=examen_bytes,
         )
         providers_used["ocr"] = ocr_provider
+        await _log(f"OCR completado con {ocr_provider} ({len(transcripcion)} caracteres).")
 
         # 2. Agente Analista Curricular (Texto)
         if on_stage:
             await on_stage("analysis")
+        await _log("Cargando enunciado, rúbrica e materia de referencia...")
         exam_models_context = await _build_docs_context_with_ocr(
             header="=== ENUNCIADO DO EXAME MODELO A CORRIXIR ===",
             item_label="Modelo de exame",
@@ -790,6 +799,7 @@ async def run_correction_pipeline(
         analyst_parts.append(
             f"=== TRANSCRIPCIÓN DEL ALUMNO ({examen_filename}) ===\n{transcripcion}"
         )
+        await _log("Analizando contido, erros e ortografía...")
         analisis_curricular, analysis_provider = await _run_text_with_fallback(
             config=provider_config,
             rate_limiter=rate_limiter,
@@ -798,10 +808,12 @@ async def run_correction_pipeline(
             temperature=0.2,
         )
         providers_used["analysis"] = analysis_provider
+        await _log(f"Análise completada con {analysis_provider}.")
 
         # 3. Agente Evaluador y Generador de Feedback (JSON estricto)
         if on_stage:
             await on_stage("grading")
+        await _log("Calculando nota, xerando rúbrica e informe final...")
         prompt_grader = PROMPT_GRADER_CIUG.format(
             filename=examen_filename,
             idioma_rule=idioma_rule_grader,
@@ -827,6 +839,7 @@ async def run_correction_pipeline(
             prompt_parts=grader_parts,
         )
         providers_used["grading"] = grading_provider
+        await _log(f"Corrección finalizada con {grading_provider} (Nota: {correccion.nota_final:.2f}/10).")
         return correccion, providers_used
     finally:
         if gemini_client is not None:

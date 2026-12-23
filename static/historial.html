@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exámenes Corregidos · Corrector PAU Historia da Arte</title>
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>Exámenes Corregidos</h1>
+        <p class="subtitle">Historial persistente de correcciones, rúbricas, faltas e informes</p>
+      </div>
+      <div class="topbar-right">
+        <nav class="nav-tabs" aria-label="Navegación principal">
+          <a href="/" class="nav-tab">Corrector</a>
+          <a href="/historial" class="nav-tab active">Exámenes Corregidos</a>
+          <a href="/panel" class="nav-tab">Panel de Control</a>
+        </nav>
+        <div id="healthBadge" class="badge badge-neutral">Comprobando...</div>
+        <button type="button" id="logoutBtn" class="btn btn-secondary hidden" style="padding:0.35rem 0.75rem;font-size:0.82rem;">Cerrar sesión</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container layout">
+    <section class="card">
+      <div class="section-header" style="margin-bottom:0.75rem;">
+        <div>
+          <h2>Filtros y resumen</h2>
+          <p id="statsText" class="subtitle">Cargando historial...</p>
+        </div>
+        <div class="export-actions">
+          <button type="button" id="refreshBtn" class="btn btn-secondary">Actualizar</button>
+          <button type="button" id="exportJsonBtn" class="btn btn-secondary" disabled>Exportar JSON</button>
+          <button type="button" id="exportCsvBtn" class="btn btn-secondary" disabled>Exportar CSV</button>
+        </div>
+      </div>
+
+      <div class="two-cols">
+        <div class="field-group">
+          <label for="searchInput">Buscar alumno, archivo o examen</label>
+          <input type="search" id="searchInput" class="text-input" placeholder="Ej. María, 04.pdf, Barroco..." />
+        </div>
+        <div class="field-group">
+          <label for="langFilterSelect">Filtrar por idioma</label>
+          <select id="langFilterSelect">
+            <option value="">Todos los idiomas</option>
+            <option value="gl">Galego (GL)</option>
+            <option value="es">Castelán (ES)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section id="historyList" class="results-list"></section>
+  </main>
+
+  <script src="/static/historial.js?v=4"></script>
+</body>
+</html>

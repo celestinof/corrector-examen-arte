@@ -28,6 +28,7 @@ from app.gemini_pipeline import (
     ProviderConfig,
     analyze_uploaded_resource_with_ai,
 )
+from app.history_store import delete_history_record, load_history
 from app.knowledge_loader import (
     VALID_EXTENSIONS,
     list_exam_model_docs,
@@ -86,6 +87,13 @@ async def panel_page(request: Request):
     if is_auth_enabled() and not get_current_user(request):
         return RedirectResponse(url="/login", status_code=302)
     return FileResponse(STATIC_DIR / "panel.html")
+
+
+@app.get("/historial")
+async def historial_page(request: Request):
+    if is_auth_enabled() and not get_current_user(request):
+        return RedirectResponse(url="/login", status_code=302)
+    return FileResponse(STATIC_DIR / "historial.html")
 
 
 @app.post("/api/auth/login")
@@ -458,3 +466,25 @@ async def get_batch(batch_id: str, _user: str = Depends(require_auth)) -> dict[s
     if not batch:
         raise HTTPException(status_code=404, detail="Lote no encontrado.")
     return batch.to_dict()
+
+
+@app.post("/api/batches/{batch_id}/cancel")
+async def cancel_batch(batch_id: str, _user: str = Depends(require_auth)) -> dict[str, object]:
+    batch = batch_manager.cancel_batch(batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Lote no encontrado.")
+    return batch.to_dict()
+
+
+@app.get("/api/history")
+async def get_history(_user: str = Depends(require_auth)) -> dict[str, object]:
+    records = load_history()
+    return {"total": len(records), "items": records}
+
+
+@app.delete("/api/history/{record_id}")
+async def remove_history_item(record_id: str, _user: str = Depends(require_auth)) -> dict[str, object]:
+    deleted = delete_history_record(record_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Registro no encontrado.")
+    return {"status": "deleted", "record_id": record_id}
