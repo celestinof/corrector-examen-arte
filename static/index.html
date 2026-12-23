@@ -163,8 +163,10 @@
           <h2>Resultados del lote</h2>
           <p id="batchMeta" class="subtitle"></p>
         </div>
-        <div class="export-actions">
+        <div class="export-actions" style="flex-wrap:wrap;">
           <button type="button" id="cancelBatchBtn" class="btn btn-danger hidden">Parar proceso</button>
+          <button type="button" id="exportAllRubricsBtn" class="btn btn-secondary" disabled>PDF Todas las rúbricas</button>
+          <button type="button" id="exportAllCorrectionsBtn" class="btn btn-secondary" disabled>PDF Todas las correcciones</button>
           <button type="button" id="exportJsonBtn" class="btn btn-secondary" disabled>Exportar JSON</button>
           <button type="button" id="exportCsvBtn" class="btn btn-secondary" disabled>Exportar CSV</button>
         </div>
@@ -181,6 +183,7 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/print_helpers.js?v=6"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

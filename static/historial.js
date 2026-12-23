@@ -4,6 +4,8 @@ const statsText = document.getElementById("statsText");
 const searchInput = document.getElementById("searchInput");
 const langFilterSelect = document.getElementById("langFilterSelect");
 const refreshBtn = document.getElementById("refreshBtn");
+const exportAllRubricsBtn = document.getElementById("exportAllRubricsBtn");
+const exportAllCorrectionsBtn = document.getElementById("exportAllCorrectionsBtn");
 const exportJsonBtn = document.getElementById("exportJsonBtn");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
 const historyList = document.getElementById("historyList");
@@ -77,6 +79,8 @@ function renderHistory() {
   const passed = items.filter((x) => Number((x.result && x.result.nota_final) || 0) >= 5.0).length;
 
   statsText.textContent = `${count} exámenes mostrados (${allRecords.length} en total) · Nota media: ${avg} · Aprobados: ${passed}`;
+  exportAllRubricsBtn.disabled = count === 0;
+  exportAllCorrectionsBtn.disabled = count === 0;
   exportJsonBtn.disabled = count === 0;
   exportCsvBtn.disabled = count === 0;
 
@@ -186,6 +190,7 @@ function renderRecordCard(rec) {
           <span class="badge badge-neutral">${escapeHtml((r.idioma_detectado || "-").toUpperCase())}</span>
           ${mezclaBadge}
           <span class="grade-pill">${Number(r.nota_final || 0).toFixed(2)} / 10</span>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="printFullRecord('${escapeHtml(rec.record_id)}')">PDF Corrección completa</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="deleteRecord('${escapeHtml(rec.record_id)}')">Eliminar</button>
         </div>
       </div>
@@ -219,38 +224,22 @@ window.deleteRecord = async function deleteRecord(recordId) {
 window.printRecord = function printRecord(recordId) {
   const rec = allRecords.find((x) => x.record_id === recordId);
   if (!rec || !rec.result) return;
-  const r = rec.result;
-  const faltas = r.faltas_ortografia || [];
-  const penalty = Number(r.penalizacion_ortografia || 0).toFixed(2);
-  const bruto = Number(
-    r.sumatorio_bruto ||
-      (r.hoja_rubrica || []).reduce((acc, f) => acc + Number(f.puntuacion_obtenida || 0), 0)
-  ).toFixed(2);
-
-  const rows = (r.hoja_rubrica || [])
-    .map(
-      (f) =>
-        `<tr><td>${escapeHtml(f.exercicio)}</td><td>${escapeHtml(f.apartado)}</td><td style="text-align:right;font-weight:bold;">${Number(f.puntuacion_obtenida || 0).toFixed(2)} / ${Number(f.puntuacion_maxima || 0).toFixed(2)}</td><td>${escapeHtml(f.motivo_breve)}</td></tr>`
-    )
-    .join("");
-
-  const win = window.open("", "_blank");
-  if (!win) return;
-  win.document.write(`<!DOCTYPE html><html lang="gl"><head><meta charset="UTF-8"><title>Rúbrica · ${escapeHtml(r.alumno_id)}</title>
-  <style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}h2{margin:0 0 4px}p{margin:0 0 14px;color:#555}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f1f5f9}.tot{background:#dbeafe;font-weight:bold}</style>
-  </head><body>
-  <h2>Rúbrica Historia da Arte · ${escapeHtml(r.alumno_id)}</h2>
-  <p>Arquivo: ${escapeHtml(rec.filename)} · Idioma: ${escapeHtml((r.idioma_detectado || "").toUpperCase())}</p>
-  <table><thead><tr><th>Exercicio</th><th>Apartado</th><th>Nota</th><th>Motivo</th></tr></thead>
-  <tbody>${rows}</tbody>
-  <tfoot>
-    <tr><td colspan="2"><strong>Sumatorio puntuación</strong></td><td style="text-align:right"><strong>${bruto} / 10.00</strong></td><td></td></tr>
-    <tr><td colspan="2"><strong>ORTOGRAFÍA (${faltas.length} faltas)</strong></td><td style="text-align:right"><strong>-${penalty}</strong></td><td>${escapeHtml(faltas.join("; ") || "Sen faltas")}</td></tr>
-    <tr class="tot"><td colspan="2">PUNTUACIÓN TOTAL</td><td style="text-align:right">${Number(r.nota_final || 0).toFixed(2)} / 10.00</td><td>${escapeHtml(r.observaciones_generales || "")}</td></tr>
-  </tfoot></table>
-  <script>window.onload = () => window.print();</script></body></html>`);
-  win.document.close();
+  window.PrintHelpers.printSingleRubric(rec);
 };
+
+window.printFullRecord = function printFullRecord(recordId) {
+  const rec = allRecords.find((x) => x.record_id === recordId);
+  if (!rec || !rec.result) return;
+  window.PrintHelpers.printSingleCorrection(rec);
+};
+
+exportAllRubricsBtn.addEventListener("click", () => {
+  window.PrintHelpers.printAllRubrics(getFilteredRecords());
+});
+
+exportAllCorrectionsBtn.addEventListener("click", () => {
+  window.PrintHelpers.printAllCorrections(getFilteredRecords());
+});
 
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);

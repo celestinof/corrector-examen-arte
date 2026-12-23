@@ -35,6 +35,8 @@ const progressFill = document.getElementById("progressFill");
 const progressText = document.getElementById("progressText");
 const resultsContainer = document.getElementById("resultsContainer");
 const cancelBatchBtn = document.getElementById("cancelBatchBtn");
+const exportAllRubricsBtn = document.getElementById("exportAllRubricsBtn");
+const exportAllCorrectionsBtn = document.getElementById("exportAllCorrectionsBtn");
 const exportJsonBtn = document.getElementById("exportJsonBtn");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
 
@@ -424,6 +426,8 @@ function renderBatch(batch) {
   }
 
   const hasCompleted = summary.completed > 0;
+  exportAllRubricsBtn.disabled = !hasCompleted;
+  exportAllCorrectionsBtn.disabled = !hasCompleted;
   exportJsonBtn.disabled = !hasCompleted;
   exportCsvBtn.disabled = !hasCompleted;
 
@@ -600,6 +604,7 @@ function renderExamItem(item) {
           ${mezclaBadge}
           <span class="badge ${badgeClass}">${escapeHtml(stageText)}</span>
           <span class="grade-pill">${r.nota_final.toFixed(2)} / 10</span>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="printFullCorrection('${escapeHtml(item.item_id)}')">PDF Corrección completa</button>
         </div>
       </div>
       <div class="exam-summary">
@@ -688,38 +693,39 @@ window.printRubric = function printRubric(itemId) {
   if (!latestBatchData) return;
   const item = latestBatchData.items.find((i) => i.item_id === itemId);
   if (!item || !item.result) return;
-  const r = item.result;
-  const faltas = r.faltas_ortografia || [];
-  const penalty = Number(r.penalizacion_ortografia || 0).toFixed(2);
-  const bruto = Number(
-    r.sumatorio_bruto ||
-      (r.hoja_rubrica || []).reduce((acc, f) => acc + Number(f.puntuacion_obtenida || 0), 0)
-  ).toFixed(2);
-
-  const rows = (r.hoja_rubrica || [])
-    .map(
-      (f) =>
-        `<tr><td>${escapeHtml(f.exercicio)}</td><td>${escapeHtml(f.apartado)}</td><td style="text-align:right;font-weight:bold;">${Number(f.puntuacion_obtenida || 0).toFixed(2)} / ${Number(f.puntuacion_maxima || 0).toFixed(2)}</td><td>${escapeHtml(f.motivo_breve)}</td></tr>`
-    )
-    .join("");
-
-  const win = window.open("", "_blank");
-  if (!win) return;
-  win.document.write(`<!DOCTYPE html><html lang="gl"><head><meta charset="UTF-8"><title>Rúbrica · ${escapeHtml(r.alumno_id)}</title>
-  <style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}h2{margin:0 0 4px}p{margin:0 0 14px;color:#555}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f1f5f9}.tot{background:#dbeafe;font-weight:bold}</style>
-  </head><body>
-  <h2>Rúbrica Historia da Arte · ${escapeHtml(r.alumno_id)}</h2>
-  <p>Arquivo: ${escapeHtml(item.filename)} · Idioma: ${escapeHtml(r.idioma_detectado.toUpperCase())}</p>
-  <table><thead><tr><th>Exercicio</th><th>Apartado</th><th>Nota</th><th>Motivo</th></tr></thead>
-  <tbody>${rows}</tbody>
-  <tfoot>
-    <tr><td colspan="2"><strong>Sumatorio puntuación</strong></td><td style="text-align:right"><strong>${bruto} / 10.00</strong></td><td></td></tr>
-    <tr><td colspan="2"><strong>ORTOGRAFÍA (${faltas.length} faltas)</strong></td><td style="text-align:right"><strong>-${penalty}</strong></td><td>${escapeHtml(faltas.join("; ") || "Sen faltas")}</td></tr>
-    <tr class="tot"><td colspan="2">PUNTUACIÓN TOTAL</td><td style="text-align:right">${r.nota_final.toFixed(2)} / 10.00</td><td>${escapeHtml(r.observaciones_generales)}</td></tr>
-  </tfoot></table>
-  <script>window.onload = () => window.print();</script></body></html>`);
-  win.document.close();
+  window.PrintHelpers.printSingleRubric(item);
 };
+
+window.printFullCorrection = function printFullCorrection(itemId) {
+  if (!latestBatchData) return;
+  const item = latestBatchData.items.find((i) => i.item_id === itemId);
+  if (!item || !item.result) return;
+  window.PrintHelpers.printSingleCorrection({
+    ...item,
+    exam_model_names: latestBatchData.exam_model_names,
+    criterios_filename: latestBatchData.criterios_filename,
+  });
+};
+
+exportAllRubricsBtn.addEventListener("click", () => {
+  if (!latestBatchData) return;
+  window.PrintHelpers.printAllRubrics(
+    latestBatchData.items.filter((i) => i.status === "completed" && i.result)
+  );
+});
+
+exportAllCorrectionsBtn.addEventListener("click", () => {
+  if (!latestBatchData) return;
+  window.PrintHelpers.printAllCorrections(
+    latestBatchData.items
+      .filter((i) => i.status === "completed" && i.result)
+      .map((i) => ({
+        ...i,
+        exam_model_names: latestBatchData.exam_model_names,
+        criterios_filename: latestBatchData.criterios_filename,
+      }))
+  );
+});
 
 logoutBtn.addEventListener("click", async () => {
   await fetch("/api/auth/logout", { method: "POST" });
