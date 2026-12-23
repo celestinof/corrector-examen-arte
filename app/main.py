@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -28,7 +28,12 @@ from app.gemini_pipeline import (
     ProviderConfig,
     analyze_uploaded_resource_with_ai,
 )
-from app.history_store import delete_history_record, load_history
+from app.history_store import (
+    delete_history_record,
+    delete_history_records,
+    load_history,
+    update_history_record,
+)
 from app.knowledge_loader import (
     VALID_EXTENSIONS,
     list_exam_model_docs,
@@ -477,3 +482,26 @@ async def remove_history_item(record_id: str, _user: str = Depends(require_auth)
     if not deleted:
         raise HTTPException(status_code=404, detail="Registro no encontrado.")
     return {"status": "deleted", "record_id": record_id}
+
+
+@app.put("/api/history/{record_id}")
+async def edit_history_item(
+    record_id: str,
+    payload: dict[str, object] = Body(...),
+    _user: str = Depends(require_auth),
+) -> dict[str, object]:
+    updated = update_history_record(record_id, payload)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Registro no encontrado.")
+    return updated
+
+
+@app.post("/api/history/bulk-delete")
+async def bulk_delete_history(
+    payload: dict[str, object] = Body(default={}),
+    _user: str = Depends(require_auth),
+) -> dict[str, object]:
+    raw_ids = payload.get("record_ids")
+    ids = [str(x) for x in raw_ids] if isinstance(raw_ids, list) else None
+    removed = delete_history_records(ids)
+    return {"status": "deleted", "removed": removed}

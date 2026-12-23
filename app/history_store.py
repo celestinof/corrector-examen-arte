@@ -64,3 +64,69 @@ def delete_history_record(record_id: str) -> bool:
         return False
     _save_history(filtered)
     return True
+
+
+def delete_history_records(record_ids: list[str] | None = None) -> int:
+    records = load_history()
+    if record_ids is None:
+        removed = len(records)
+        _save_history([])
+        return removed
+    id_set = set(record_ids)
+    filtered = [r for r in records if r.get("record_id") not in id_set]
+    removed = len(records) - len(filtered)
+    if removed > 0:
+        _save_history(filtered)
+    return removed
+
+
+def update_history_record(record_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+    records = load_history()
+    target: dict[str, Any] | None = None
+    for rec in records:
+        if rec.get("record_id") == record_id:
+            target = rec
+            break
+    if target is None:
+        return None
+
+    res = dict(target.get("result") or {})
+    if "alumno_id" in updates and updates["alumno_id"] is not None:
+        res["alumno_id"] = str(updates["alumno_id"]).strip() or res.get("alumno_id", "")
+    if "idioma_detectado" in updates and updates["idioma_detectado"] in ("gl", "es"):
+        res["idioma_detectado"] = updates["idioma_detectado"]
+    if "mezcla_idiomas" in updates and updates["mezcla_idiomas"] is not None:
+        res["mezcla_idiomas"] = bool(updates["mezcla_idiomas"])
+    if "observaciones_generales" in updates and updates["observaciones_generales"] is not None:
+        res["observaciones_generales"] = str(updates["observaciones_generales"])
+    if "faltas_ortografia" in updates and isinstance(updates["faltas_ortografia"], list):
+        res["faltas_ortografia"] = [str(x).strip() for x in updates["faltas_ortografia"] if str(x).strip()]
+    if "penalizacion_ortografia" in updates and updates["penalizacion_ortografia"] is not None:
+        val = float(updates["penalizacion_ortografia"])
+        res["penalizacion_ortografia"] = max(0.0, min(1.0, round(val, 2)))
+    if "hoja_rubrica" in updates and isinstance(updates["hoja_rubrica"], list):
+        updated_rubric: list[dict[str, Any]] = []
+        bruto = 0.0
+        for row in updates["hoja_rubrica"]:
+            if not isinstance(row, dict):
+                continue
+            obt = max(0.0, float(row.get("puntuacion_obtenida", 0.0)))
+            mx = max(0.0, float(row.get("puntuacion_maxima", 0.0)))
+            bruto += obt
+            updated_rubric.append({
+                "exercicio": str(row.get("exercicio", "")),
+                "apartado": str(row.get("apartado", "")),
+                "puntuacion_obtenida": round(obt, 2),
+                "puntuacion_maxima": round(mx, 2),
+                "motivo_breve": str(row.get("motivo_breve", "")),
+            })
+        res["hoja_rubrica"] = updated_rubric
+        res["sumatorio_bruto"] = round(min(10.0, bruto), 2)
+    if "nota_final" in updates and updates["nota_final"] is not None:
+        val = float(updates["nota_final"])
+        res["nota_final"] = max(0.0, min(10.0, round(val, 2)))
+
+    target["result"] = res
+    target["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _save_history(records)
+    return target

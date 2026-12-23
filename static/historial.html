@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Exámenes Corregidos · Corrector PAU Historia da Arte</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
       <div>
         <h1>Exámenes Corregidos</h1>
-        <p class="subtitle">Historial persistente de correcciones, rúbricas, faltas e informes</p>
+        <p class="subtitle">Historial persistente de correcciones, filtros, edición e informes</p>
       </div>
       <div class="topbar-right">
         <nav class="nav-tabs" aria-label="Navegación principal">
@@ -38,29 +38,68 @@
           <button type="button" id="exportAllCorrectionsBtn" class="btn btn-secondary" disabled>PDF Todas las correcciones</button>
           <button type="button" id="exportJsonBtn" class="btn btn-secondary" disabled>Exportar JSON</button>
           <button type="button" id="exportCsvBtn" class="btn btn-secondary" disabled>Exportar CSV</button>
+          <button type="button" id="deleteFilteredBtn" class="btn btn-danger" disabled>Borrar filtrados</button>
         </div>
       </div>
 
-      <div class="two-cols">
+      <div class="three-cols">
         <div class="field-group">
-          <label for="searchInput">Buscar alumno, archivo o examen</label>
+          <label for="searchInput">Buscar alumno, archivo o texto</label>
           <input type="search" id="searchInput" class="text-input" placeholder="Ej. María, 04.pdf, Barroco..." />
         </div>
         <div class="field-group">
-          <label for="langFilterSelect">Filtrar por idioma</label>
-          <select id="langFilterSelect">
-            <option value="">Todos los idiomas</option>
-            <option value="gl">Galego (GL)</option>
-            <option value="es">Castelán (ES)</option>
+          <label for="batchFilterSelect">Corrección lanzada (Lote)</label>
+          <select id="batchFilterSelect">
+            <option value="">Todos los lotes</option>
           </select>
         </div>
+        <div class="field-group">
+          <label for="examFilterSelect">Examen modelo</label>
+          <select id="examFilterSelect">
+            <option value="">Todos los exámenes</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="three-cols" style="margin-top:0.85rem;">
+        <div class="field-group">
+          <label for="dateFromInput">Fecha desde</label>
+          <input type="date" id="dateFromInput" class="text-input" />
+        </div>
+        <div class="field-group">
+          <label for="dateToInput">Fecha hasta</label>
+          <input type="date" id="dateToInput" class="text-input" />
+        </div>
+        <div class="two-cols">
+          <div class="field-group">
+            <label for="langFilterSelect">Idioma</label>
+            <select id="langFilterSelect">
+              <option value="">Todos</option>
+              <option value="gl">Galego (GL)</option>
+              <option value="es">Castelán (ES)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="gradeFilterSelect">Nota / Estado</label>
+            <select id="gradeFilterSelect">
+              <option value="">Todas</option>
+              <option value="passed">Aprobados (≥ 5)</option>
+              <option value="failed">Suspensos (&lt; 5)</option>
+              <option value="mezcla">Mezcla de idiomas</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:0.75rem;">
+        <button type="button" id="clearFiltersBtn" class="btn-link">Limpiar todos los filtros</button>
       </div>
     </section>
 
     <section id="historyList" class="results-list"></section>
   </main>
 
-  <script src="/static/print_helpers.js?v=6"></script>
-  <script src="/static/historial.js?v=6"></script>
+  <script src="/static/print_helpers.js?v=7"></script>
+  <script src="/static/historial.js?v=7"></script>
 </body>
 </html>
