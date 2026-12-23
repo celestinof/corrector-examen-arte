@@ -110,6 +110,7 @@ Para cada página, indica:
 Devuelve JSON estricto con `{{"pages": [...]}}`."""
 
     schema_json = json.dumps(PageBoundaryBatch.model_json_schema(), ensure_ascii=False)
+    errors: list[str] = []
 
     for provider in _ordered_providers(config.preferred_provider, config.cascade_order, config.cascade_mode):
         if provider == "gemini" and config.gemini_api_key and gemini_client is not None:
@@ -136,11 +137,15 @@ Devuelve JSON estricto con `{{"pages": [...]}}`."""
                     return parsed.pages
                 except Exception as exc:
                     logger.warning("Fallo detección límites en gemini:%s -> %s", g_model, exc)
+                    errors.append(f"gemini:{g_model} ({exc})")
 
         elif provider == "groq" and config.groq_api_key and config.groq_vision_model:
             try:
                 content_parts: list[dict[str, Any]] = [
-                    {"type": "text", "text": f"{prompt}\n\nJSON Schema:\n{schema_json}"}
+                    {
+                        "type": "text",
+                        "text": f"{prompt}\n\nResponde ÚNICAMENTE con un JSON válido que cumpla este esquema:\n{schema_json}",
+                    }
                 ]
                 for url in data_urls:
                     content_parts.append({"type": "image_url", "image_url": {"url": url}})
@@ -150,17 +155,20 @@ Devuelve JSON estricto con `{{"pages": [...]}}`."""
                     model=config.groq_vision_model,
                     messages=[{"role": "user", "content": content_parts}],
                     temperature=0.0,
-                    json_mode=True,
                 )
                 parsed = PageBoundaryBatch.model_validate(_extract_json_object(raw))
                 return parsed.pages
             except Exception as exc:
                 logger.warning("Fallo detección límites en groq:%s -> %s", config.groq_vision_model, exc)
+                errors.append(f"groq:{config.groq_vision_model} ({exc})")
 
         elif provider == "openrouter" and config.openrouter_api_key and config.openrouter_model:
             try:
                 content_parts = [
-                    {"type": "text", "text": f"{prompt}\n\nJSON Schema:\n{schema_json}"}
+                    {
+                        "type": "text",
+                        "text": f"{prompt}\n\nResponde ÚNICAMENTE con un JSON válido que cumpla este esquema:\n{schema_json}",
+                    }
                 ]
                 for url in data_urls:
                     content_parts.append({"type": "image_url", "image_url": {"url": url}})
@@ -176,8 +184,12 @@ Devuelve JSON estricto con `{{"pages": [...]}}`."""
                 return parsed.pages
             except Exception as exc:
                 logger.warning("Fallo detección límites en openrouter:%s -> %s", config.openrouter_model, exc)
+                errors.append(f"openrouter:{config.openrouter_model} ({exc})")
 
-    raise RuntimeError("No se pudo detectar la separación de alumnos con ningún proveedor de visión.")
+    raise RuntimeError(
+        "No se pudo detectar la separación de alumnos con ningún proveedor de visión: "
+        + " | ".join(errors or ["sin claves de visión configuradas"])
+    )
 
 
 async def split_pdf_auto_with_ai(
