@@ -29,8 +29,12 @@ logger = logging.getLogger(__name__)
 
 class PageBoundary(BaseModel):
     page: int = Field(..., ge=1, description="Número de página (1-indexed)")
+    student_code: str = Field(
+        default="",
+        description="Número o código de alumno escrito en la parte superior/cabecera de esta página (ej. '12', '04', 'A15'). Vacío si no se ve.",
+    )
     starts_new_student: bool = Field(..., description="True si en esta página empieza un examen de un nuevo alumno")
-    student_name: str = Field(default="", description="Nombre o identificador del alumno si es visible en esta página")
+    student_name: str = Field(default="", description="Nombre o identificador completo del alumno si es visible")
 
 
 class PageBoundaryBatch(BaseModel):
@@ -102,10 +106,13 @@ async def _detect_boundaries_chunk(
     prompt = f"""Analiza estas {len(page_numbers)} páginas consecutivas de un PDF que contiene los exámenes escaneados de varios alumnos.
 Los números de página reales mostrados en orden son: {page_numbers}.
 
+PISTA CLAVE: En la parte superior / cabecera de las páginas suele aparecer escrito el **número o código de alumno**. Cuando el código/número cambia respecto a la página anterior, cambia el alumno.
+
 Para cada página, indica:
 - `page`: el número de página exacto de la lista anterior.
-- `starts_new_student`: `true` si en esa página EMPIEZA el examen de un alumno nuevo (por ejemplo: aparece una cabecera de examen, nombre/código de alumno, hoja de enunciado nueva, o inicio de Pregunta 1 de un nuevo examen); `false` si es continuación del mismo alumno anterior.
-- `student_name`: nombre o identificador del alumno si es visible en la cabecera (si no, `""`).
+- `student_code`: el número o código de alumno visible en la cabecera/parte superior de esa página (ej. "01", "14", "23"). Si no hay ninguno visible, `""`.
+- `starts_new_student`: `true` si cambia el código de alumno o empieza un examen nuevo; `false` si continúa el mismo alumno.
+- `student_name`: nombre del alumno si es visible (si no, `""`).
 
 Devuelve JSON estricto con `{{"pages": [...]}}`."""
 
@@ -242,10 +249,29 @@ async def split_pdf_auto_with_ai(
             )
 
     starts: list[tuple[int, str]] = []
+    current_code = ""
     for p in range(1, total_pages + 1):
         info = boundaries_by_page.get(p)
-        if p == 1 or (info and info.starts_new_student):
-            starts.append((p, info.student_name if info else ""))
+        page_code = (info.student_code or "").strip().lower() if info else ""
+        page_label = ""
+        if info:
+            page_label = info.student_name.strip() or info.student_code.strip()
+
+        if p == 1:
+            starts.append((p, page_label))
+            current_code = page_code
+            continue
+
+        code_changed = bool(page_code and current_code and page_code != current_code)
+        same_code = bool(page_code and current_code and page_code == current_code)
+        new_by_flag = bool(info and info.starts_new_student and not same_code)
+
+        if code_changed or new_by_flag:
+            starts.append((p, page_label))
+            if page_code:
+                current_code = page_code
+        elif page_code and not current_code:
+            current_code = page_code
 
     if len(starts) <= 1:
         return [(filename, pdf_bytes)]
